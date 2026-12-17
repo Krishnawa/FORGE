@@ -39,7 +39,26 @@ release/
 └── MyBoard_RevB_2026-12-17_v1.2-3-g1a2b3c4.zip
 ```
 
-## Install (once)
+## Use it as a KiCad plugin (KiCad 9, 10 and later)
+
+The plugin adds a **Production Release** button to the PCB Editor toolbar. When you press it, it saves the board, builds the full release with a live progress window, and then offers **Open release folder**.
+
+It uses KiCad's new **IPC API plugin system** (`plugin.json` + `kicad-python`). That is the system KiCad 9 introduced and KiCad 10+ keeps building on. The old SWIG `pcbnew` plugin API is being phased out, so the plugin does not depend on it. A small legacy SWIG plugin is still included for KiCad 7/8.
+
+**Install: pick one**
+
+1. **Plugin & Content Manager**: *Install from File…* → `dist/production-release-ipc-<ver>.zip` (KiCad 9/10+), or `dist/production-release-swig-<ver>.zip` (KiCad 7/8).
+2. **Installer script**: `python3 install_plugin.py`. It finds every KiCad version on the computer, installs the IPC plugin for 9/10/11+ and the legacy plugin for 7/8. Use `--remove` to uninstall.
+
+**First run (KiCad 9/10+)**
+
+* Turn on **Preferences → Plugins → Enable KiCad API**, then restart KiCad.
+* The first time the plugin loads, KiCad creates its Python environment and installs `requirements.txt` (kicad-python, reportlab, …). This takes about a minute and needs internet. On Linux it needs `python3-venv` (`setup.sh` installs it), and the progress window needs `python3-tk`.
+* If the button doesn't show up, look for the plugin under *Tools → External Plugins*, and check the warning triangle in the status bar. *Preferences → PCB Editor → Plugins* (KiCad 10) lists the plugin and has its show-button toggle.
+
+The plugin runs the same `kicad_release.py` engine as the command line, so a release made from the button is identical to one from CI. kicad-cli flags are checked against `kicad-cli … --help` at run time, and any flag a newer or older KiCad doesn't support is dropped automatically.
+
+## Install the command-line tool (once)
 
 | OS | Command |
 |---|---|
@@ -48,13 +67,15 @@ release/
 
 The setup script installs KiCad 9 if it is missing, the Python packages (reportlab, pypdf, pypdfium2, svglib, numpy, pillow) and the **Interactive HTML BOM** plugin. If you skip setup, `kicad_release.py` installs any missing Python packages itself the first time it runs.
 
-Works with KiCad **7, 8 and 9**. It turns on extra outputs when the KiCad version supports them:
+Works with KiCad **7, 8, 9 and 10**. It turns on extra outputs when the KiCad version supports them:
 
-| Feature | 7 | 8 | 9 |
-|---|:-:|:-:|:-:|
-| Gerbers, drill, PnP, netlist, BOM, STEP, all PDFs, 2D renders, iBOM | ✓ | ✓ | ✓ |
-| ERC / DRC reports, IPC-2581, KiCad BOM | | ✓ | ✓ |
-| 3D raytraced renders, ODB++ | | | ✓ |
+| Feature | 7 | 8 | 9 | 10+ |
+|---|:-:|:-:|:-:|:-:|
+| Gerbers, drill, PnP, netlist, BOM, STEP, all PDFs, 2D renders | ✓ | ✓ | ✓ | ✓ |
+| ERC / DRC reports, IPC-2581, KiCad BOM | | ✓ | ✓ | ✓ |
+| 3D raytraced renders, ODB++ | | | ✓ | ✓ |
+| Toolbar plugin | legacy | legacy | IPC | IPC |
+| Interactive HTML BOM (needs KiCad's SWIG `pcbnew` module) | ✓ | ✓ | ✓ | ✓ while KiCad ships SWIG |
 
 ## Options
 
