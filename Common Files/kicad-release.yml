@@ -1,0 +1,28 @@
+# Copy to .github/workflows/kicad-release.yml in your hardware repo.
+# Builds the full release on every tag (v*) or on demand, and attaches it to the run.
+name: KiCad release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    container:
+      image: kicad/kicad:9.0
+      options: --user root
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }          # full history -> git describe gives a meaningful name
+      - name: Tools
+        run: |
+          apt-get update && apt-get install -y python3-pip xvfb git
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 -m pip install --break-system-packages reportlab pypdf pypdfium2 svglib numpy pillow InteractiveHtmlBom
+      - name: Build release
+        run: python3 tools/kicad_release.py . --out release --strict   # adjust paths to your repo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hardware-release
+          path: release/*.zip

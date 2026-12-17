@@ -1,0 +1,21 @@
+{
+  "_comment": "Optional. Copy next to your .kicad_pro as kicad_release.json. Every key is optional.",
+  "title": "My Board",
+  "revision": "B",
+  "company": "ACME Hardware",
+  "finish": "ENIG",
+  "schematic_keep_background": false,
+  "schematic_black_white": false,
+  "always_bottom": false,
+  "step_include_copper": true,
+  "assembly_notes": [
+    "Assemble per IPC-A-610 Class 2, lead-free.",
+    "Parts marked DNP must not be fitted.",
+    "Apply conformal coating except on connectors."
+  ],
+  "fab_notes": [
+    "Fabricate to IPC-6012 Class 2.",
+    "FR4 Tg 170, 1.6 mm, 1 oz outer copper, ENIG, green mask, white legend.",
+    "Impedance control: 90 ohm differential on USB pairs (L1/L4)."
+  ]
+}
