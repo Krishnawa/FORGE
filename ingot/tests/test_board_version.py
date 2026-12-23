@@ -153,6 +153,97 @@ class Versions(Base):
         self.assertEqual((questions[1]["note"], self.desc()), ("n", "v1.1"))
         self.assertTrue(bv.ensure_version(self.dir, None))  # already saved: no question
 
+    def remote(self):
+        path = self.root.parent / "remote.git"
+        self.git("init", "--bare", "-b", "main", str(path))
+        return path
+
+    def refs(self, path):
+        return [l.split()[1] for l in self.git("ls-remote", str(path)).splitlines() if l.split()[1] != "HEAD"]
+
+    def save(self, version, **more):
+        """Runs the form with one answer; later questions are recorded and skipped."""
+        asked = []
+
+        def ask(q):
+            asked.append(q)
+            if len(asked) > 1:
+                return {"action": "skip"}
+            return dict({"action": "save", "version": version, "note": ""}, **more)
+
+        self.assertTrue(bv.ensure_version(self.dir, ask, log=lambda s: None))
+        return asked
+
+    def test_push_only_when_asked(self):
+        self.repo()
+        path = self.remote()
+        self.git("remote", "add", "origin", str(path))
+        self.git("tag", "private")
+        self.edit()
+        self.assertEqual(self.save("v1.0")[0]["remote"], str(path))
+        self.assertEqual(self.refs(path), [])
+        self.edit("3")
+        self.assertEqual(len(self.save("v1.1", push=True)), 1)
+        self.assertEqual(self.refs(path), ["refs/heads/main", "refs/tags/v1.1", "refs/tags/v1.1^{}"])
+
+    def test_push_uses_the_upstream_branch(self):
+        self.repo()
+        path = self.remote()
+        self.git("remote", "add", "hub", str(path))
+        self.git("push", "-u", "hub", "main:trunk")
+        self.edit()
+        self.save("v1.0", push=True)
+        self.assertEqual(self.refs(path), ["refs/heads/trunk", "refs/tags/v1.0", "refs/tags/v1.0^{}"])
+
+    def test_rejected_push_sends_nothing_and_keeps_the_version(self):
+        self.repo()
+        path = self.remote()
+        self.git("remote", "add", "origin", str(path))
+        self.edit("theirs")
+        self.git("commit", "-am", "theirs")
+        self.git("push", "origin", "main")
+        self.git("reset", "--hard", "HEAD~1")
+        self.edit("mine")
+        asked = self.save("v1.0", push=True)
+        self.assertEqual(asked[1]["push_failed"], "v1.0")
+        self.assertIn("newer changes", asked[1]["error"])
+        self.assertEqual((self.refs(path), self.desc()), (["refs/heads/main"], "v1.0"))
+
+    def test_first_push_needs_an_address(self):
+        self.repo()
+        self.edit()
+        asked = self.save("v1.0", push=True, address="my board")
+        self.assertIn("address", asked[1]["error"])
+        self.assertEqual(self.git("tag"), "")
+        path = self.remote()
+        with mock.patch.object(bv, "clean_address", str):  # the test remote is a folder
+            self.assertEqual(len(self.save("v1.0", push=True, address=str(path))), 1)
+        self.assertIn("refs/tags/v1.0", self.refs(path))
+
+    def test_wrong_address_can_be_corrected(self):
+        self.repo()
+        path = self.remote()
+        answers = [{"action": "save", "version": "v1.0", "note": "", "push": True, "address": str(path) + "x"},
+                   {"action": "save", "address": str(path)}]
+        with mock.patch.object(bv, "clean_address", str):
+            self.assertTrue(bv.ensure_version(self.dir, lambda q: answers.pop(0), log=lambda s: None))
+        self.assertIn("refs/tags/v1.0", self.refs(path))
+        self.assertEqual(self.git("remote"), "origin\n")
+
+    def test_failed_address_is_not_kept(self):
+        self.repo()
+        with mock.patch.object(bv, "clean_address", str):
+            self.assertIn("push_failed", self.save("v1.0", push=True, address="/nowhere")[1])
+        self.assertEqual((self.git("remote"), self.desc()), ("", "v1.0"))
+
+    def test_addresses(self):
+        self.assertEqual(bv.clean_address(" github.com/me/b "), "https://github.com/me/b")
+        self.assertEqual(bv.clean_address("git@github.com:me/b.git"), "git@github.com:me/b.git")
+        for bad in ("", "me/b", "--upload-pack=x", "ext::sh -c x", "/tmp/x", "https://github.com"):
+            with self.subTest(bad), self.assertRaises(bv.VersionError):
+                bv.clean_address(bad)
+        self.assertEqual(bv._hide_password("to https://u:tok@github.com/a"), "to https://github.com/a")
+
     def test_next_version(self):
         self.assertEqual(bv.next_version("v1.9"), "v1.10")
         self.assertEqual(bv.next_version("RevB"), "v1.0")

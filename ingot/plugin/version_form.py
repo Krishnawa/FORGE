@@ -8,6 +8,9 @@ ask_window() shows the form with wxPython. See board_version.ensure_version().
 
 def describe(q):
     """(heading, explanation, can a version be saved) for a question from ensure_version()."""
+    if q.get("push_failed"):
+        return ("%s was not pushed to GitHub" % q["push_failed"],
+                "The version is saved on this computer, so you can also build now and push it later.", False)
     skip = "You can still build without a version."
     if q["blocked"]:
         return "A version can't be saved now", q["blocked"] + " " + skip, False
@@ -21,8 +24,22 @@ def describe(q):
         text = "The board is saved in git, but it has no version number yet."
     if q["last"]:
         text += " The last version is %s." % q["last"]
-    text += " Nothing is uploaded. If the schematic is open, save it first."
+    text += " If the schematic is open, save it first."
     return "Give this release a version", text, True
+
+
+ADDRESS_LABEL = "GitHub repository address (create an empty repository on github.com first)"
+
+
+def push_label(q):
+    return "Also push to GitHub, with the version tag" + (" (%s)" % q["remote"] if q["remote"] else "")
+
+
+def buttons(q):
+    """(label of the main button or "", label of the skip button)."""
+    if q.get("push_failed"):
+        return "Try again", "Build without pushing"
+    return "" if q["blocked"] else "Save version and build", "Build without a version"
 
 
 def ask_window(parent, q):
@@ -49,7 +66,7 @@ def ask_window(parent, q):
 
     label(heading, bold=True)
     label(text)
-    version = note = save = None
+    version = note = push = address = None
     if can_save:
         label("Version")
         version = add(wx.TextCtrl(dlg, value=q["version"]))
@@ -58,19 +75,31 @@ def ask_window(parent, q):
         if q["files"]:
             label("Files that will be saved (%d)" % len(q["files"]))
             add(wx.ListBox(dlg, choices=q["files"], size=(460, 110)), 1)
+        push = add(wx.CheckBox(dlg, label=push_label(q).replace("&", "&&")))
+        push.SetValue(q["push"])
+        if not q["remote"]:
+            label(ADDRESS_LABEL)
+            address = add(wx.TextCtrl(dlg, value=q["address"]))
+            address.Enable(q["push"])
+            push.Bind(wx.EVT_CHECKBOX, lambda _e: address.Enable(push.GetValue()))
+    elif q.get("push_failed") and q["address"]:
+        label(ADDRESS_LABEL)
+        address = add(wx.TextCtrl(dlg, value=q["address"]))
     if q["error"]:
         label(q["error"], "#DC2626")
 
     row = wx.BoxSizer(wx.HORIZONTAL)
     row.Add(wx.Button(dlg, wx.ID_CANCEL, "Cancel"))
     row.AddStretchSpacer()
-    skip = wx.Button(dlg, wx.ID_NO, "Build without a version")
+    main_text, skip_text = buttons(q)
+    skip = wx.Button(dlg, wx.ID_NO, skip_text)
     skip.Bind(wx.EVT_BUTTON, lambda _e: dlg.EndModal(wx.ID_NO))
     row.Add(skip, 0, wx.LEFT, 24)
-    if can_save:
-        save = wx.Button(dlg, wx.ID_OK, "Save version and build")
+    if main_text:
+        save = wx.Button(dlg, wx.ID_OK, main_text)
         save.SetDefault()
         row.Add(save, 0, wx.LEFT, 8)
+    if can_save:
         version.SetFocus()
         version.SelectAll()
     box.Add(row, 0, wx.EXPAND | wx.ALL, 12)
@@ -78,6 +107,7 @@ def ask_window(parent, q):
     dlg.CentreOnScreen()
     code = dlg.ShowModal()
     answer = {"action": {wx.ID_OK: "save", wx.ID_NO: "skip"}.get(code, "cancel"),
-              "version": version.GetValue() if version else "", "note": note.GetValue() if note else ""}
+              "version": version.GetValue() if version else "", "note": note.GetValue() if note else "",
+              "push": bool(push and push.GetValue()), "address": address.GetValue() if address else ""}
     dlg.Destroy()
     return answer

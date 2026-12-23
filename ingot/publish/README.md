@@ -15,7 +15,7 @@ KiCad 7 and 8 is attached to the GitHub release for manual installation.
    open *Plugin and Content Manager > Install from File...* and choose the IPC zip
    in `ingot/dist/`. Turn on the API in *Preferences > Plugins*, restart KiCad,
    open a board in the PCB Editor and press the toolbar button.
-2. **Release it.** `git tag ingot-v1.2.0 && git push origin ingot-v1.2.0`.
+2. **Release it.** `git tag ingot-v1.3.0 && git push origin ingot-v1.3.0`.
    The *Release Ingot* workflow builds the zips and creates the GitHub release.
    Do not replace the zip afterwards: KiCad checks its SHA-256.
 3. **Fork the metadata repository.** Sign in to GitLab and fork

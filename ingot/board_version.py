@@ -4,7 +4,8 @@ Ingot: save a version of the board in git, without a terminal.
 
 A release is named after `git describe`, so a board with uncommitted changes is
 marked "-dirty". check() reports whether the project needs a version, and
-save_version() commits the project's files and tags them. Nothing is pushed.
+save_version() commits the project's files and tags them. push_version() sends
+that version to GitHub, only when the user ticks the box for it.
 """
 import getpass
 import os
@@ -42,6 +43,7 @@ class Status:
         self.tag = None            # version of the current commit, if it has one
         self.last = None           # newest version so far
         self.suggestion = "v1.0"
+        self.remote = ""           # address that a version would be pushed to
         self.blocked = None        # why a version cannot be saved now
         self.files = []            # files the next version would commit, relative to the repository
         self.unstaged = []         # the part of files that `git add` still has to see
@@ -51,18 +53,18 @@ class Status:
         return bool(self.files) or not self.tag
 
 
-def _git(cwd, *args, stdin=None, check=True):
+def _git(cwd, *args, stdin=None, check=True, timeout=120):
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_LITERAL_PATHSPECS="1", LC_ALL="C")
     kw = {"creationflags": 0x08000000} if os.name == "nt" else {}  # no console window
     kw.update({"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin})
     try:
-        r = subprocess.run(["git"] + list(args), cwd=str(cwd), env=env, timeout=120,
+        r = subprocess.run(["git"] + list(args), cwd=str(cwd), env=env, timeout=timeout,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                            encoding="utf-8", errors="surrogateescape", **kw)
     except FileNotFoundError:
         raise VersionError("Git is not installed. Install it from https://git-scm.com and try again.")
     except subprocess.TimeoutExpired:
-        raise VersionError("git %s did not finish within two minutes." % args[0])
+        raise VersionError("git %s did not finish within %d minutes." % (args[0], timeout // 60))
     if r.returncode == 0:
         return r.stdout
     if check:
@@ -122,6 +124,7 @@ def check(project_dir):
         if "not a git repository" not in str(e):
             s.blocked = str(e)
         return s
+    s.remote = remote_url(project_dir)
     has_commit = bool(_line(project_dir, "rev-parse", "-q", "--verify", "HEAD"))
     if has_commit:
         s.tag = _line(project_dir, "describe", "--tags", "--exact-match") or None
@@ -198,11 +201,90 @@ def save_version(project_dir, version, note="", create_repo=False):
     return tag
 
 
+def _remote(project_dir):
+    """The remote that `git push` would use, or ""."""
+    names = _line(project_dir, "remote").split()
+    branch = _line(project_dir, "symbolic-ref", "-q", "--short", "HEAD")
+    for key in ("branch.%s.pushRemote" % branch, "remote.pushDefault", "branch.%s.remote" % branch):
+        name = _line(project_dir, "config", key)
+        if name in names:
+            return name
+    return "origin" if "origin" in names else (names[0] if names else "")
+
+
+def _hide_password(text):
+    return re.sub(r"(\w+://)[^/@\s]+@", r"\1", text)
+
+
+def remote_url(project_dir):
+    name = _remote(project_dir)
+    return _hide_password(_line(project_dir, "remote", "get-url", "--push", name)) if name else ""
+
+
+def clean_address(text):
+    """The remote address for what the user typed: "github.com/me/board" -> "https://github.com/me/board"."""
+    url = text.strip()
+    if re.match(r"^(www\.)?github\.com/", url):
+        url = "https://" + url
+    if not re.match(r"^(https://[^\s/]+/\S+|ssh://[^\s/-]\S*|[\w.]+@[\w.\-]+:\S+)$", url):
+        raise VersionError("Enter the address of your GitHub repository, for example https://github.com/you/board.")
+    return url
+
+
+def push_version(project_dir, tag):
+    """Push the current branch and this version's tag, both or neither."""
+    remote = _remote(project_dir)
+    refs = ["refs/tags/" + tag]
+    branch = _line(project_dir, "symbolic-ref", "-q", "--short", "HEAD")
+    if branch:
+        target = "refs/heads/" + branch
+        if _line(project_dir, "config", "branch.%s.remote" % branch) == remote:
+            target = _line(project_dir, "config", "branch.%s.merge" % branch) or target
+        refs.insert(0, "HEAD:" + target)
+    try:
+        # A sign-in window may open, so allow time for it.
+        _git(project_dir, "push", "--atomic", "-u", remote, *refs, timeout=300)
+    except VersionError as e:
+        text = _hide_password(str(e))
+        if re.search(r"non-fast-forward|fetch first", text):
+            text = "GitHub has newer changes that are not on this computer. Pull them first, then try again."
+        elif re.search(r"could not read (Username|Password)|Authentication failed|Permission denied", text):
+            text = ("GitHub did not accept the sign-in from this computer. Sign in once with GitHub Desktop, "
+                    "or with \"gh auth login\" and \"gh auth setup-git\", then try again.")
+        elif re.search(r"[Rr]epository.* not found", text):
+            text = "GitHub can't find this repository, or your account can't open it. Create it on GitHub first."
+        raise VersionError(text)
+
+
+def _push(project_dir, tag, address, ask, log):
+    """Push, and let the user retry. Returns False if the user cancelled the release.
+
+    address is the one typed for a project that has no remote yet. It is only kept
+    once a push to it has worked, so a mistyped one can be corrected.
+    """
+    while True:
+        try:
+            if address:
+                _git(project_dir, "remote", "add", "origin", clean_address(address))
+            push_version(project_dir, tag)
+        except VersionError as e:
+            log("[Ingot] could not push %s: %s" % (tag, e))
+            answer = ask({"push_failed": tag, "error": str(e), "address": address})
+            if address:
+                _git(project_dir, "remote", "remove", "origin", check=False)
+                address = answer.get("address") or address
+            if answer["action"] == "save":
+                continue
+            return answer["action"] != "cancel"
+        log("[Ingot] pushed version %s to %s" % (tag, remote_url(project_dir)))
+        return True
+
+
 def ensure_version(project_dir, ask, log=print):
     """Offer to save a version if the board needs one. Returns False if the user cancelled.
 
     ask(question) shows the form (see version_form.py) and returns
-    {"action": "save", "skip" or "cancel", "version": ..., "note": ...}.
+    {"action": "save", "skip" or "cancel", "version": ..., "note": ..., "push": bool, "address": ...}.
     """
     typed = {}
     error = ""
@@ -215,16 +297,19 @@ def ensure_version(project_dir, ask, log=print):
             return True
         answer = ask({"repo": s.repo, "last": s.last or "", "files": s.files, "blocked": s.blocked or "",
                       "version": typed.get("version") or s.suggestion, "note": typed.get("note", ""),
-                      "error": error})
+                      "push": typed.get("push", False), "address": typed.get("address", ""),
+                      "remote": s.remote, "error": error})
         if answer["action"] == "cancel":
             return False
         if answer["action"] != "save":
             return True
         typed = answer
+        push = answer.get("push")
         try:
+            address = clean_address(answer.get("address", "")) if push and not s.remote else ""
             tag = save_version(project_dir, answer["version"], answer["note"], create_repo=True)
         except VersionError as e:
             error = str(e)
             continue
         log("[Ingot] saved version %s" % tag)
-        return True
+        return _push(project_dir, tag, address, ask, log) if push else True

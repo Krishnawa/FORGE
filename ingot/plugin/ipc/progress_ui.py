@@ -294,7 +294,8 @@ p{margin:6px 0;color:#CBD5E1;overflow-wrap:anywhere}
 progress{width:100%;height:14px;margin:12px 0 4px;accent-color:#818CF8}
 pre{background:#111827;padding:14px;height:52vh;overflow:auto;white-space:pre-wrap;font-size:13px}
 label{display:block;margin:14px 0 4px}
-input{width:100%;box-sizing:border-box;font:inherit;padding:8px;background:#111827;color:#fff;border:1px solid #64748B}
+input[type=checkbox]{width:auto;margin:0 8px 0 0}
+input:not([type=checkbox]){width:100%;box-sizing:border-box;font:inherit;padding:8px;background:#111827;color:#fff;border:1px solid #64748B}
 button{font:inherit;padding:8px 14px;margin:18px 8px 0 0;cursor:pointer}
 #files{height:auto;max-height:22vh}
 .ok{color:#4ADE80}.warn{color:#FBBF24}.failed{color:#F87171}
@@ -305,9 +306,11 @@ button{font:inherit;padding:8px 14px;margin:18px 8px 0 0;cursor:pointer}
 <p id="explain"></p>
 <div id="fields"><label for="version">Version</label><input id="version" autocomplete="off">
 <label for="note">What changed (optional)</label><input id="note" autocomplete="off">
+<label><input id="push" type="checkbox"><span id="pushlabel"></span></label>
 <div id="filebox"><p>Files that will be saved</p><pre id="files"></pre></div></div>
+<div id="addressbox"><label for="address" id="addresslabel"></label><input id="address" autocomplete="off"></div>
 <p id="error" class="failed" role="alert"></p>
-<button id="save" value="save">Save version and build</button><button value="skip">Build without a version</button><button value="cancel">Cancel</button>
+<button id="save" value="save">Save version and build</button><button id="skip" value="skip"></button><button value="cancel">Cancel</button>
 </form>
 <p>Elapsed <span id="elapsed">0:00</span></p><p id="out"></p><pre id="log"></pre>
 <script>
@@ -322,17 +325,25 @@ function ask(q) {
   if (asking) return;
   asking = true;
   $("explain").textContent = q.text; $("error").textContent = q.error;
-  $("fields").hidden = $("save").hidden = !q.can_save;
+  $("fields").hidden = !q.can_save;
+  $("save").textContent = q.main_text; $("save").hidden = !q.main_text; $("skip").textContent = q.skip_text;
+  $("address").value = q.address || ""; $("address").disabled = false; $("addresslabel").textContent = q.address_label;
+  $("addressbox").hidden = q.can_save ? !!q.remote : !q.address;
+  if (!q.can_save) return;
   $("version").value = q.version; $("note").value = q.note;
   $("files").textContent = q.files.join("\\n"); $("filebox").hidden = !q.files.length;
-  if (q.can_save) $("version").select();
+  $("push").checked = q.push; $("pushlabel").textContent = q.push_label;
+  $("push").onchange();
+    $("version").select();
 }
+$("push").onchange = () => { $("address").disabled = !$("push").checked; };
 $("form").onsubmit = async e => {
   e.preventDefault();
   const action = e.submitter ? e.submitter.value : "save";
   $("form").hidden = true;
   try {
-    await fetch("answer", {method: "POST", body: JSON.stringify({action, version: $("version").value, note: $("note").value})});
+    await fetch("answer", {method: "POST", body: JSON.stringify({action, version: $("version").value, note: $("note").value,
+      push: $("push").checked, address: $("address").value})});
   } catch (err) { /* poll() reports a lost connection */ }
   asking = false;
 };
@@ -375,7 +386,8 @@ def run_browser(progress, worker, open_url=webbrowser.open):
                 try:
                     data = json.loads(self.rfile.read(min(int(self.headers["Content-Length"]), 100000)))
                     if self.path == base + "answer" and data["action"] in ("save", "skip", "cancel"):
-                        progress.answer({k: str(data.get(k, "")) for k in ("action", "version", "note")})
+                        reply = {k: str(data.get(k, "")) for k in ("action", "version", "note", "address")}
+                        progress.answer(dict(reply, push=data.get("push") is True))
                         code = 204
                 except (KeyError, TypeError, ValueError):
                     pass
@@ -398,7 +410,10 @@ def run_browser(progress, worker, open_url=webbrowser.open):
                 q = progress.question
                 if q:
                     heading, text, can_save = version_form.describe(q)
-                    q = dict(q, heading=heading, text=text, can_save=can_save)
+                    main_text, skip_text = version_form.buttons(q)
+                    q = dict(q, heading=heading, text=text, can_save=can_save, main_text=main_text,
+                             skip_text=skip_text, push_label=version_form.push_label(q) if can_save else "",
+                             address_label=version_form.ADDRESS_LABEL)
                 snap["question"] = q
                 code, kind, body = 200, "application/json", json.dumps(snap).encode("utf-8")
             else:
