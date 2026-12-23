@@ -1,4 +1,4 @@
-![FORGE: KiCad production releases in one command](assets/banner.png)
+![FORGE: KiCad plugins that finish the job](assets/banner.png)
 
 # FORGE
 
