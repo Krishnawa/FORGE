@@ -45,7 +45,7 @@ release/
 
 ## Use it as a KiCad plugin (KiCad 9, 10 and later)
 
-The plugin adds a **Ingot** button to the PCB Editor toolbar. When you press it, it saves the board, builds the full release and then offers **Open release folder**. While it works, a window shows the current step, a progress bar, the elapsed time and the log. The window uses wxPython, which normally comes with KiCad; without it, the same progress opens as a page in your web browser.
+The plugin adds a **Ingot** button to the PCB Editor toolbar. When you press it, it saves the board, builds the full release and then offers **Open release folder**. While it works, a window shows the current step, a progress bar, the elapsed time, the log, and a small hammer striking an ingot. The window uses wxPython, which normally comes with KiCad; without it, the same progress opens as a page in your web browser.
 
 **Versions without a terminal.** If the board has changes that are not committed, or has no version (git tag) yet, Ingot asks for one before it builds. It suggests the next number, such as `v1.1` after `v1.0`, and lists the files it will save. **Save version and build** commits the project's files and tags them, so the release is named `…_v1.1` instead of `…-dirty`. **Build without a version** changes nothing in git. If the project has no git repository, saving the first version creates one in the project folder.
 

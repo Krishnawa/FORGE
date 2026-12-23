@@ -21,7 +21,7 @@ LICENSE = HERE.parent / "LICENSE"
 
 # runtime -> (source files, icons) placed in the package's plugins/ folder
 PACKAGES = {
-    "ipc": (["plugin.json", "release_action.py", "progress_ui.py", "requirements.txt"],
+    "ipc": (["plugin.json", "release_action.py", "progress_ui.py", "forge_anim.py", "requirements.txt"],
             ["icon-24.png", "icon-48.png", "icon-dark-24.png", "icon-dark-48.png"]),
     "swig": (["__init__.py"], ["icon-24.png", "icon-dark-24.png"]),
 }
