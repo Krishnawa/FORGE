@@ -19,8 +19,8 @@ revision, the date and the git version, for example:
     release/StickHub_RevA_2026-12-17_v1.2-3-g1a2b3c4.zip
 
 Needs KiCad 7, 8 or 9 (kicad-cli). Python packages are installed automatically
-on first run (reportlab, pypdf, pypdfium2, svglib, numpy, pillow) together with
-the Interactive HTML BOM plugin.
+on first run (reportlab, pypdf, pypdfium2, svglib, numpy, pillow). The
+Interactive HTML BOM is made only if that plugin is already installed.
 """
 
 import argparse
@@ -44,7 +44,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 
 # --------------------------------------------------------------------------- #
 #  Dependency bootstrap                                                        #
@@ -2470,9 +2470,8 @@ class Release:
             raise SkipStep("no Python with the pcbnew module found (comes with KiCad)")
         chk = subprocess.run([py, "-c", "import InteractiveHtmlBom"], capture_output=True)
         if chk.returncode != 0:
-            Log.info("installing InteractiveHtmlBom plugin for %s" % py)
-            if not _pip_install(py, ["InteractiveHtmlBom"]):
-                raise SkipStep("could not pip install InteractiveHtmlBom")
+            # Never install into the user's Python without asking.
+            raise SkipStep("InteractiveHtmlBom is not installed; to add it: \"%s\" -m pip install InteractiveHtmlBom" % py)
         env = dict(os.environ)
         env.setdefault("INTERACTIVE_HTML_BOM_NO_DISPLAY", "1")
         if sys.platform.startswith("linux") and not env.get("DISPLAY") and shutil.which("xvfb-run"):
