@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # setup.sh - install everything kicad_release.py needs (Linux / macOS).
 #   KiCad 9 (kicad-cli), Python packages, Interactive HTML BOM plugin, xvfb for headless renders.
-# Usage:  bash setup.sh            (asks for sudo where needed)
+# Usage:  bash Linux/setup.sh            (asks for sudo where needed)
 set -euo pipefail
 
 say() { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }
@@ -57,4 +57,4 @@ PKGS="reportlab pypdf pypdfium2 svglib numpy pillow InteractiveHtmlBom"
   || "$PY" -m pip install --user --upgrade --break-system-packages $PKGS
 
 say "Done. Make a release with:"
-echo "   $PY $(cd "$(dirname "$0")" && pwd)/kicad_release.py  /path/to/your/kicad/project"
+echo "   $PY $(cd "$(dirname "$0")/.." && pwd)/kicad_release.py  /path/to/your/kicad/project"

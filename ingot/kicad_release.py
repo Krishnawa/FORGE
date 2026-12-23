@@ -44,7 +44,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 # --------------------------------------------------------------------------- #
 #  Dependency bootstrap                                                        #
@@ -194,7 +194,46 @@ class KiCad:
         # headless friendly
         self.env.setdefault("KICAD_ALLOW_ALL_DEPENDENCIES", "1")
 
+    VALUE_FLAGS = {"-o", "--output", "-l", "--layers", "--format", "--units", "--side", "--drill-origin",
+                   "--excellon-zeros-format", "--excellon-oval-format", "--excellon-units", "-u", "--map-format",
+                   "--page-size-mode", "--theme", "-t", "--width", "--height", "-w", "--quality", "--background",
+                   "--rotate", "--zoom", "--min-distance", "--precision", "--cl", "--common-layers", "--drill-shape-opt"}
+
+    def _supported(self, args):
+        """Drop long flags this kicad-cli version does not know (forward/backward compatibility)."""
+        sub = []
+        for a in args:
+            if str(a).startswith("-"):
+                break
+            sub.append(str(a))
+        if not sub:
+            return args
+        key = tuple(sub)
+        if not hasattr(self, "_help"):
+            self._help = {}
+        if key not in self._help:
+            try:
+                r = subprocess.run([self.cli] + sub + ["--help"], capture_output=True, text=True, timeout=60)
+                self._help[key] = r.stdout + r.stderr
+            except Exception:
+                self._help[key] = ""
+        h = self._help[key]
+        if "--" not in h:
+            return args
+        out, skip = [], False
+        args = [str(a) for a in args]
+        for i, a in enumerate(args):
+            if skip:
+                skip = False
+                continue
+            if a.startswith("--") and not re.search(r"(^|[\s,])%s([\s,=]|$)" % re.escape(a), h):
+                skip = a in self.VALUE_FLAGS
+                continue
+            out.append(a)
+        return out
+
     def run(self, *args, check=True, timeout=1800):
+        args = tuple(self._supported(list(args)))
         cmd = [self.cli] + [str(a) for a in args]
         if args and args[:2] == ("pcb", "render") and sys.platform.startswith("linux") \
                 and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY") and shutil.which("xvfb-run"):
@@ -1170,7 +1209,7 @@ class Release:
         self.prj.cfg = cfg
         cli = find_kicad_cli(args.kicad_cli)
         if not cli:
-            sys.exit("kicad-cli not found. Install KiCad 8/9 (see setup scripts) or pass --kicad-cli.")
+            sys.exit("kicad-cli not found. Install KiCad 8, 9 or 10 (see setup scripts) or pass --kicad-cli.")
         self.kc = KiCad(cli)
         if not self.prj.pcb.exists():
             sys.exit("No board file: %s" % self.prj.pcb)
@@ -1981,8 +2020,8 @@ class Release:
         toc = [(1, "Cover")] + [(i + 2, nm) for i, nm in enumerate(names)]
         self.cover(sh, "Schematic", toc, facts, image=self.hero())
         sh.save()
-        cv = PdfReader(str(cov)).pages[0]
         wr = PdfWriter()
+        cv = wr.add_page(PdfReader(str(cov)).pages[0])  # attach first (pypdf 7 requirement)
         p0 = rd.pages[0]
         tw, th = float(p0.mediabox.width), float(p0.mediabox.height)
         cw, ch = float(cv.mediabox.width), float(cv.mediabox.height)
@@ -1990,7 +2029,7 @@ class Release:
         if abs(sc - 1) > 0.01:
             cv.add_transformation(Transformation().scale(sc, sc))
             cv.mediabox.upper_right = (cw * sc, ch * sc)
-        wr.add_page(cv)
+            cv.cropbox.upper_right = (cw * sc, ch * sc)
         wr.add_outline_item("Cover", 0)
         for i, p in enumerate(rd.pages):
             wr.add_page(p)
@@ -2496,9 +2535,9 @@ def human(n):
 
 
 # --------------------------------------------------------------------------- #
-def main():
+def build_parser():
     ap = argparse.ArgumentParser(description="One-command KiCad production release (docs, fab, assembly, 3D).")
-    ap.add_argument("project", nargs="?", default=".", help="project folder or .kicad_pro (default: .)")
+    ap.add_argument("project", nargs="?", default=".", help="project folder, .kicad_pro or .kicad_pcb (default: .)")
     ap.add_argument("-o", "--out", help="base output folder (default: <project>/release)")
     ap.add_argument("-n", "--name", help="override the release folder name")
     ap.add_argument("-c", "--config", help="JSON config (default: kicad_release.json next to the project)")
@@ -2508,11 +2547,23 @@ def main():
     ap.add_argument("--no-auto-install", action="store_true", help="never pip install missing packages")
     ap.add_argument("--strict", action="store_true", help="exit with code 1 if any step failed (for CI)")
     ap.add_argument("--version", action="version", version=__version__)
-    args = ap.parse_args()
+    return ap
+
+
+def run_release(argv=None):
+    """Run a release; returns (exit_code, output_folder). Used by the CLI and the KiCad plugin."""
+    args = build_parser().parse_args(argv)
     ensure_python_deps(auto=not args.no_auto_install)
+    Log.steps = []
     t = time.time()
-    rc = Release(args).run()
+    rel = Release(args)
+    rc = rel.run()
     print("Finished in %.0f s" % (time.time() - t))
+    return rc, rel.out
+
+
+def main():
+    rc, _ = run_release()
     sys.exit(rc)
 
 

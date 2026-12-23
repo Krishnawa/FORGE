@@ -1,102 +1,40 @@
-# kicad_release.py: one command for a complete KiCad production release
+# FORGE
 
-The video's workflow (KiCad 8 + Board2PDF) has you click through plot dialogs, plugins and exports by hand. This tool does all of it with **one command**, using KiCad's own `kicad-cli`, and adds modern, easy-to-read Schematic, Assembly and Fabrication PDFs.
+FORGE is a home for KiCad plugins that take the repetitive work out of designing and manufacturing circuit boards.
 
-```bash
-python3 kicad_release.py  path/to/my_project          # folder or .kicad_pro
-```
+## Why FORGE exists
 
-## What you get
+Finishing a board in KiCad still leaves a lot of clicking: plot dialogs, separate exports, several plugins and files to rename by hand. It takes time on every revision, and a missed step can mean sending the wrong files to the fab.
 
-The output goes in `<project>/release/` by default. Each release folder is named after the board title, revision, date and git version:
+FORGE turns jobs like that into small, focused tools. The first plugin, Ingot, handles the production release. More may follow, and each one will live in its own folder here.
 
-```
-release/
-├── MyBoard_RevB_2026-12-17_v1.2-3-g1a2b3c4/
-│   ├── 00_Documents/
-│   │   ├── …-Schematic.pdf      cover page, sheet index, PDF bookmarks, white background
-│   │   ├── …-Assembly.pdf       cover · top / bottom assembly views · DNP marked · BOM table · test points
-│   │   └── …-Fabrication.pdf    cover · outline + dimensions + drill symbols & table · stackup + fab notes · layer overview
-│   ├── 01_Renders/              3D renders top/bottom/isometric (KiCad 9) + photo-style 2D renders (any version)
-│   ├── 02_Plots/
-│   │   ├── Assembly/            assembly top / bottom (single-page vector PDFs)
-│   │   ├── Fab/                 fabrication drawing, stackup, KiCad drill maps
-│   │   ├── Layers/              every fab layer as a vector PDF with title block
-│   │   └── Schematic/           SVG per sheet
-│   ├── 03_3D/                   STEP with components + board-only STEP
-│   ├── 04_Production/
-│   │   ├── Gerbers/             Gerber X2 + Excellon (PTH/NPTH) + job file
-│   │   ├── …-Gerbers.zip        the zip you upload to the fab
-│   │   ├── Drill/               Excellon files
-│   │   ├── BOM/                 grouped BOM, per-part BOM, JLCPCB BOM, KiCad BOM, Interactive HTML BOM
-│   │   ├── Netlist/             KiCad netlist, XML, SPICE
-│   │   ├── PnP/                 pick & place all/top/bottom, JLCPCB CPL, test-point list
-│   │   ├── …-IPC2581.xml        (KiCad 8+)
-│   │   └── …-ODB.zip            (KiCad 9+)
-│   ├── 05_Reports/              ERC + DRC (with schematic parity) as JSON + text (KiCad 8+)
-│   ├── README.md                summary, check results, file list with checksums
-│   └── SHA256SUMS.txt
-└── MyBoard_RevB_2026-12-17_v1.2-3-g1a2b3c4.zip
-```
+## Plugins
 
-## Use it as a KiCad plugin (KiCad 9, 10 and later)
+| | Plugin | What it does | KiCad |
+|:-:|---|---|---|
+| <img src="ingot/assets/logo.svg" alt="Ingot logo" width="48"> | **[Ingot](ingot/README.md)** | Builds a complete, versioned production release in one click: Gerbers, drill files, BOM, pick and place, STEP, renders, and Schematic, Assembly and Fabrication PDFs | 7, 8, 9, 10 |
 
-The plugin adds a **Production Release** button to the PCB Editor toolbar. When you press it, it saves the board, builds the full release with a live progress window, and then offers **Open release folder**.
+An ingot is the finished, stamped block that leaves a forge. The plugin does the same for a board: one finished package, stamped with its revision, date and version.
 
-It uses KiCad's new **IPC API plugin system** (`plugin.json` + `kicad-python`). That is the system KiCad 9 introduced and KiCad 10+ keeps building on. The old SWIG `pcbnew` plugin API is being phased out, so the plugin does not depend on it. A small legacy SWIG plugin is still included for KiCad 7/8.
+To install Ingot, follow [its README](ingot/README.md#use-it-as-a-kicad-plugin-kicad-9-10-and-later).
 
-**Install: pick one**
-
-1. **Plugin & Content Manager**: *Install from File…* → `dist/production-release-ipc-<ver>.zip` (KiCad 9/10+), or `dist/production-release-swig-<ver>.zip` (KiCad 7/8).
-2. **Installer script**: `python3 install_plugin.py`. It finds every KiCad version on the computer, installs the IPC plugin for 9/10/11+ and the legacy plugin for 7/8. Use `--remove` to uninstall.
-
-**First run (KiCad 9/10+)**
-
-* Turn on **Preferences → Plugins → Enable KiCad API**, then restart KiCad.
-* The first time the plugin loads, KiCad creates its Python environment and installs `requirements.txt` (kicad-python, reportlab, …). This takes about a minute and needs internet. On Linux it needs `python3-venv` (`setup.sh` installs it), and the progress window needs `python3-tk`.
-* If the button doesn't show up, look for the plugin under *Tools → External Plugins*, and check the warning triangle in the status bar. *Preferences → PCB Editor → Plugins* (KiCad 10) lists the plugin and has its show-button toggle.
-
-The plugin runs the same `kicad_release.py` engine as the command line, so a release made from the button is identical to one from CI. kicad-cli flags are checked against `kicad-cli … --help` at run time, and any flag a newer or older KiCad doesn't support is dropped automatically.
-
-## Install the command-line tool (once)
-
-| OS | Command |
-|---|---|
-| Ubuntu / Debian / Fedora / Arch / macOS | `bash setup.sh` |
-| Windows | `powershell -ExecutionPolicy Bypass -File setup.ps1` (this also creates `make_release.cmd`) |
-
-The setup script installs KiCad 9 if it is missing, the Python packages (reportlab, pypdf, pypdfium2, svglib, numpy, pillow) and the **Interactive HTML BOM** plugin. If you skip setup, `kicad_release.py` installs any missing Python packages itself the first time it runs.
-
-Works with KiCad **7, 8, 9 and 10**. It turns on extra outputs when the KiCad version supports them:
-
-| Feature | 7 | 8 | 9 | 10+ |
-|---|:-:|:-:|:-:|:-:|
-| Gerbers, drill, PnP, netlist, BOM, STEP, all PDFs, 2D renders | ✓ | ✓ | ✓ | ✓ |
-| ERC / DRC reports, IPC-2581, KiCad BOM | | ✓ | ✓ | ✓ |
-| 3D raytraced renders, ODB++ | | | ✓ | ✓ |
-| Toolbar plugin | legacy | legacy | IPC | IPC |
-| Interactive HTML BOM (needs KiCad's SWIG `pcbnew` module) | ✓ | ✓ | ✓ | ✓ while KiCad ships SWIG |
-
-## Options
+## File structure
 
 ```
-python3 kicad_release.py [project] [-o OUT] [-n NAME] [-c CONFIG] [--kicad-cli PATH]
-                         [--no-ibom] [--no-zip] [--no-auto-install] [--strict]
+FORGE/
+├── README.md              this page
+└── ingot/                 one folder per plugin
+    ├── README.md          how to install and use the plugin
+    ├── kicad_release.py   the engine, also usable from the command line and CI
+    ├── plugin/            the KiCad plugin source and icons
+    ├── build.py           builds the installable packages
+    ├── dist/              the packages you install in KiCad
+    ├── Linux/  Windows/   setup scripts
+    ├── Common Files/      GitHub Actions template and example config
+    ├── Example Output/    a sample release
+    └── assets/            logo
 ```
 
-* `--strict` exits with code 1 if any step failed. Use it in CI.
-* If a step fails, the others still run, and the console and README.md show which step failed.
+## Adding another plugin
 
-## Make it yours
-
-* **Title block.** The title, revision, date and company come from the PCB (*File → Board Setup → Title Block*). If the PCB has none, they come from the schematic. Text variables such as `${REVISION}` in the project are expanded.
-* **Stackup.** The stackup table, copper weights, solder-mask/silkscreen colours, finish and board thickness come from *Board Setup → Physical Stackup*.
-* **DNP.** DNP parts are taken from the KiCad *Do not populate* attribute, or from a `DNP` field. They get a red cross on the assembly drawing and are left out of the JLCPCB BOM/CPL.
-* **Fab drawing extras.** Anything you draw on `Dwgs.User` / `Cmts.User` (for example extra dimensions or notes) is overlaid on the fabrication drawing.
-* **Notes and overrides.** Copy `kicad_release.example.json` next to your `.kicad_pro` as `kicad_release.json` to change the fab notes, assembly notes, company, revision and more.
-* **CI.** `ci/kicad-release.yml` is a GitHub Actions workflow. It builds the full release on every `v*` tag in the official `kicad/kicad:9.0` container.
-
-## Tips
-
-* Tag your releases in git (`git tag v1.0`). The folder name then includes `v1.0`, and the assembly/fab covers show it plus the recent git history.
-* Commit before releasing. A `-dirty` suffix in the folder name means that uncommitted changes went into this release.
+Create a new folder at the root, named after the plugin in lowercase. Keep everything the plugin needs inside it, including its own README, then add a row to the table above. Plugins don't share files, so each one can be changed and released without affecting the others.
