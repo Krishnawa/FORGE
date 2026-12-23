@@ -4,7 +4,8 @@ Ingot: IPC API plugin (KiCad 9, 10 and later).
 
 KiCad launches this file when you press the toolbar button in the PCB Editor.
 It connects back to KiCad through the IPC API (kicad-python / kipy), saves the
-board, then runs kicad_release.py against the open project and shows progress.
+board, offers to save a version if it has changes, then runs kicad_release.py against
+the open project and shows progress.
 """
 import os
 import sys
@@ -73,6 +74,10 @@ def release(progress):
         progress.finish("failed", "Could not talk to KiCad")
         return
     progress.title = "%s  \u00b7  KiCad %s" % (pcb, version)
+    import board_version
+    if not board_version.ensure_version(os.path.dirname(pcb), progress.ask):
+        progress.finish("warn", "Release cancelled")
+        return
     # The engine may have to install Python packages before its first step.
     progress.prepare("Preparing the release")
     import kicad_release

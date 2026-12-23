@@ -9,6 +9,7 @@ first of these that works on this computer:
 """
 import json
 import os
+import secrets
 import subprocess
 import sys
 import threading
@@ -16,6 +17,8 @@ import time
 import traceback
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import version_form
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -52,8 +55,27 @@ class Progress:
         self.message = ""
         self.out = ""
         self.rc = 1
+        self.can_ask = True
+        self.question = None
+        self._reply = None
+        self._answered = threading.Event()
 
     # -- called by the job
+    def ask(self, question):
+        """Show the version form and wait for the answer. Without a display, build without a version."""
+        with self.lock:
+            if not self.can_ask:
+                return {"action": "skip"}
+            self.step = "Waiting for a version"
+            self.question = question
+            self._answered.clear()
+        asked = time.time()
+        self._answered.wait()
+        with self.lock:
+            self.t0 += time.time() - asked  # the time spent on the form is not build time
+            self.step = "Saving the version"
+            return self._reply
+
     def prepare(self, text):
         with self.lock:
             self.step = text
@@ -72,6 +94,17 @@ class Progress:
             self.t1 = time.time()
 
     # -- called by the display
+    def answer(self, reply):
+        with self.lock:
+            if self.question is not None:
+                self.question, self._reply = None, reply
+                self._answered.set()
+
+    def no_display(self):
+        with self.lock:
+            self.can_ask = False
+        self.answer({"action": "skip"})
+
     def snapshot(self, log_from=0):
         with self.lock:
             done = self.state != "running"
@@ -194,7 +227,7 @@ def run_window(progress):
     panel.SetSizer(box)
 
     timer = wx.Timer(frame)
-    seen = {"log": 0, "done": False}
+    seen = {"log": 0, "done": False, "form": False}
 
     def refresh(_evt=None):
         s = progress.snapshot(seen["log"])
@@ -215,6 +248,14 @@ def run_window(progress):
             close_btn.SetLabel("Close")
             open_btn.Enable(bool(s["out"]))
             frame.RequestUserAttention()
+        if progress.question and not seen["form"]:
+            seen["form"] = True
+            reply = version_form.ask_window(frame, progress.question)
+            seen["form"] = False
+            if reply["action"] == "cancel":
+                frame.Close(True)
+            else:
+                progress.answer(reply)
 
     def on_close(evt):
         if not seen["done"] and evt.CanVeto():
@@ -252,15 +293,49 @@ h1{font-size:22px;margin:0 0 6px;color:#fff;overflow-wrap:anywhere}
 p{margin:6px 0;color:#CBD5E1;overflow-wrap:anywhere}
 progress{width:100%;height:14px;margin:12px 0 4px;accent-color:#818CF8}
 pre{background:#111827;padding:14px;height:52vh;overflow:auto;white-space:pre-wrap;font-size:13px}
+label{display:block;margin:14px 0 4px}
+input{width:100%;box-sizing:border-box;font:inherit;padding:8px;background:#111827;color:#fff;border:1px solid #64748B}
+button{font:inherit;padding:8px 14px;margin:18px 8px 0 0;cursor:pointer}
+#files{height:auto;max-height:22vh}
 .ok{color:#4ADE80}.warn{color:#FBBF24}.failed{color:#F87171}
 </style></head><body>
 <h1 id="head" role="status">Starting</h1><p id="title"></p>
 <progress id="bar" max="100" value="0" aria-label="Release progress"></progress>
+<form id="form" hidden>
+<p id="explain"></p>
+<div id="fields"><label for="version">Version</label><input id="version" autocomplete="off">
+<label for="note">What changed (optional)</label><input id="note" autocomplete="off">
+<div id="filebox"><p>Files that will be saved</p><pre id="files"></pre></div></div>
+<p id="error" class="failed" role="alert"></p>
+<button id="save" value="save">Save version and build</button><button value="skip">Build without a version</button><button value="cancel">Cancel</button>
+</form>
 <p>Elapsed <span id="elapsed">0:00</span></p><p id="out"></p><pre id="log"></pre>
 <script>
 const $ = id => document.getElementById(id);
 let next = 0, misses = 0;
 function end(text, cls) { $("head").textContent = text; $("head").className = cls; document.title = "Ingot: " + text; }
+let asking = false;
+function ask(q) {
+  $("form").hidden = !q;
+  if (!q) { asking = false; return; }
+  $("head").textContent = q.heading; document.title = "Ingot: " + q.heading;
+  if (asking) return;
+  asking = true;
+  $("explain").textContent = q.text; $("error").textContent = q.error;
+  $("fields").hidden = $("save").hidden = !q.can_save;
+  $("version").value = q.version; $("note").value = q.note;
+  $("files").textContent = q.files.join("\\n"); $("filebox").hidden = !q.files.length;
+  if (q.can_save) $("version").select();
+}
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  const action = e.submitter ? e.submitter.value : "save";
+  $("form").hidden = true;
+  try {
+    await fetch("answer", {method: "POST", body: JSON.stringify({action, version: $("version").value, note: $("note").value})});
+  } catch (err) { /* poll() reports a lost connection */ }
+  asking = false;
+};
 async function poll() {
   try {
     const s = await (await fetch("state?from=" + next)).json();
@@ -269,6 +344,7 @@ async function poll() {
     if (s.log) { $("log").textContent += s.log; $("log").scrollTop = $("log").scrollHeight; }
     if (s.done) { end(s.head, s.state); if (s.out) $("out").textContent = "Release folder: " + s.out; return; }
     $("head").textContent = s.head; document.title = s.percent + "% Ingot";
+    ask(s.question);
   } catch (e) {
     if (++misses > 5) { end("Ingot stopped before the release finished", "failed"); return; }
   }
@@ -282,20 +358,48 @@ poll();
 def run_browser(progress, worker, open_url=webbrowser.open):
     """Show the page until the job ends. Returns False if no browser could be opened."""
     final_seen = threading.Event()
+    # The page can commit and tag, so its address holds a secret that other programs and pages don't know.
+    base = "/%s/" % secrets.token_urlsafe(24)
+    last_poll = [time.time()]
 
     class Handler(BaseHTTPRequestHandler):
+        def allowed(self):
+            # Only answer to our own address, so that other web pages can't read the log.
+            return (self.headers.get("Host") == "127.0.0.1:%d" % self.server.server_port
+                    and self.path.startswith(base))
+
+        def do_POST(self):
+            code = 403
+            if self.allowed():
+                code = 400
+                try:
+                    data = json.loads(self.rfile.read(min(int(self.headers["Content-Length"]), 100000)))
+                    if self.path == base + "answer" and data["action"] in ("save", "skip", "cancel"):
+                        progress.answer({k: str(data.get(k, "")) for k in ("action", "version", "note")})
+                        code = 204
+                except (KeyError, TypeError, ValueError):
+                    pass
+            self.send_response(code)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def do_GET(self):
             path, _, query = self.path.partition("?")
             final = False
-            # Only answer to our own address, so that other web pages can't read the log.
-            if self.headers.get("Host") != "127.0.0.1:%d" % self.server.server_port:
+            if not self.allowed():
                 code, kind, body = 403, "text/plain", b""
-            elif path == "/":
+            elif path == base:
                 code, kind, body = 200, "text/html; charset=utf-8", PAGE.encode("utf-8")
-            elif path == "/state":
+            elif path == base + "state":
+                last_poll[0] = time.time()
                 n = query.rpartition("=")[2]
                 snap = progress.snapshot(int(n) if n.isdigit() else 0)
                 final = snap["done"]
+                q = progress.question
+                if q:
+                    heading, text, can_save = version_form.describe(q)
+                    q = dict(q, heading=heading, text=text, can_save=can_save)
+                snap["question"] = q
                 code, kind, body = 200, "application/json", json.dumps(snap).encode("utf-8")
             else:
                 code, kind, body = 404, "text/plain", b""
@@ -315,9 +419,14 @@ def run_browser(progress, worker, open_url=webbrowser.open):
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        if not open_url("http://127.0.0.1:%d/" % server.server_port):
+        if not open_url("http://127.0.0.1:%d%s" % (server.server_port, base)):
             return False
-        worker.join()
+        while worker.is_alive():
+            worker.join(1)
+            # Browsers slow down hidden tabs to one poll a minute, so allow for that.
+            if progress.question and time.time() - last_poll[0] > 180:
+                print("[Ingot] the page was closed", flush=True)
+                progress.answer({"action": "cancel"})
         final_seen.wait(10)  # let the page show the result before the server goes away
         return True
     finally:
@@ -342,5 +451,6 @@ def show(job):
                 return progress, "browser"
         except Exception as e:
             print("[Ingot] progress page unavailable (%s)" % e, flush=True)
+    progress.no_display()
     worker.join()
     return progress, ""

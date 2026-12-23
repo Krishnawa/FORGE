@@ -612,7 +612,10 @@ class Project:
         self.vars = dict(self.prodata.get("text_variables", {}) or {})
         # git
         self.git_root = git(self.dir, "rev-parse", "--show-toplevel")
-        self.git_desc = git(self.dir, "describe", "--tags", "--always", "--dirty") if self.git_root else None
+        self.git_desc = git(self.dir, "describe", "--tags", "--always") if self.git_root else None
+        # Changes elsewhere in the repository (firmware, other boards) are not part of this release.
+        if self.git_desc and git(self.dir, "status", "--porcelain", "--untracked-files=no", "--", "."):
+            self.git_desc += "-dirty"
         self.git_hash = git(self.dir, "rev-parse", "--short", "HEAD") if self.git_root else None
         self.git_branch = git(self.dir, "rev-parse", "--abbrev-ref", "HEAD") if self.git_root else None
         self.git_log = []

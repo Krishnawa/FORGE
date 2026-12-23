@@ -47,6 +47,12 @@ release/
 
 The plugin adds a **Ingot** button to the PCB Editor toolbar. When you press it, it saves the board, builds the full release and then offers **Open release folder**. While it works, a window shows the current step, a progress bar, the elapsed time and the log. The window uses wxPython, which normally comes with KiCad; without it, the same progress opens as a page in your web browser.
 
+**Versions without a terminal.** If the board has changes that are not committed, or has no version (git tag) yet, Ingot asks for one before it builds. It suggests the next number, such as `v1.1` after `v1.0`, and lists the files it will save. **Save version and build** commits the project's files and tags them, so the release is named `…_v1.1` instead of `…-dirty`. **Build without a version** changes nothing in git. If the project has no git repository, saving the first version creates one in the project folder.
+
+* Only the project folder is committed. New files are added only if they are KiCad files or 3D models, and the `release/` and backup folders are left out.
+* Everything stays on your computer. Ingot never pushes, so run `git push --follow-tags` if you want the version on GitHub.
+* The version is separate from the title block revision (`RevA`), which Ingot doesn't change.
+
 It uses KiCad's new **IPC API plugin system** (`plugin.json` + `kicad-python`). That is the system KiCad 9 introduced and KiCad 10+ keeps building on. The old SWIG `pcbnew` plugin API is being phased out, so the plugin does not depend on it. A small legacy SWIG plugin is still included for KiCad 7/8.
 
 **Install**
@@ -104,14 +110,17 @@ python3 kicad_release.py [project] [-o OUT] [-n NAME] [-c CONFIG] [--kicad-cli P
 
 ## Tips
 
-* Tag your releases in git (`git tag v1.0`). The folder name then includes `v1.0`, and the assembly/fab covers show it plus the recent git history.
-* Commit before releasing. A `-dirty` suffix in the folder name means that uncommitted changes went into this release.
+* Give each release a version, from the plugin's form or with `git tag v1.0`. The folder name then includes `v1.0`, and the assembly/fab covers show it plus the recent git history.
+* Commit before releasing. A `-dirty` suffix in the folder name means that uncommitted changes in the project folder went into this release.
 
 ## Files in this folder
 
 | Path | What it is |
 |---|---|
 | `kicad_release.py` | The release engine. The command line, CI and both plugins run this file. |
+| `board_version.py` | Saves a version (commit and tag) for the plugins |
+| `plugin/version_form.py` | The form that asks for the version |
+| `tests/` | Tests: `python3 -m unittest discover tests` |
 | `plugin/ipc/` | Plugin source for KiCad 9 and later |
 | `plugin/swig/` | Legacy plugin source for KiCad 7/8 |
 | `plugin/icons/` | Toolbar and package icons |

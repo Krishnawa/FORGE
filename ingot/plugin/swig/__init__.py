@@ -10,6 +10,8 @@ import sys
 import pcbnew
 import wx
 
+from . import board_version, version_form
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -39,6 +41,8 @@ class IngotPlugin(pcbnew.ActionPlugin):
             pcbnew.SaveBoard(pcb, board)
         except Exception:
             pass
+        if not board_version.ensure_version(os.path.dirname(pcb), lambda q: version_form.ask_window(None, q)):
+            return
         exe = sys.executable
         # On Windows/macOS sys.executable inside KiCad can be the KiCad binary itself.
         if not os.path.basename(exe).lower().startswith("python"):
