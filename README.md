@@ -1,3 +1,5 @@
+![FORGE: KiCad production releases in one command](assets/banner.png)
+
 # FORGE
 
 FORGE is a home for KiCad plugins that take the repetitive work out of designing and manufacturing circuit boards.
@@ -23,6 +25,7 @@ To install Ingot, follow [its README](ingot/README.md#use-it-as-a-kicad-plugin-k
 ```
 FORGE/
 ├── README.md              this page
+├── assets/                the banner on this page
 └── ingot/                 one folder per plugin
     ├── README.md          how to install and use the plugin
     ├── kicad_release.py   the engine, also usable from the command line and CI
