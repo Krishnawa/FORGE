@@ -45,7 +45,13 @@ release/
 
 ## Use it as a KiCad plugin (KiCad 9, 10 and later)
 
-The plugin adds a **Ingot** button to the PCB Editor toolbar. When you press it, it saves the board, builds the full release with a live progress window, and then offers **Open release folder**.
+The plugin adds a **Ingot** button to the PCB Editor toolbar. When you press it, it saves the board, builds the full release and then offers **Open release folder**. While it works, a window shows the current step, a progress bar, the elapsed time and the log. The window uses wxPython, which normally comes with KiCad; without it, the same progress opens as a page in your web browser.
+
+**Versions without a terminal.** If the board has changes that are not committed, or has no version (git tag) yet, Ingot asks for one before it builds. It suggests the next number, such as `v1.1` after `v1.0`, and lists the files it will save. **Save version and build** commits the project's files and tags them, so the release is named `…_v1.1` instead of `…-dirty`. **Build without a version** changes nothing in git. If the project has no git repository, saving the first version creates one in the project folder.
+
+* Only the project folder is committed. New files are added only if they are KiCad files or 3D models, and the `release/` and backup folders are left out.
+* Everything stays on your computer. Ingot never pushes, so run `git push --follow-tags` if you want the version on GitHub.
+* The version is separate from the title block revision (`RevA`), which Ingot doesn't change.
 
 It uses KiCad's new **IPC API plugin system** (`plugin.json` + `kicad-python`). That is the system KiCad 9 introduced and KiCad 10+ keeps building on. The old SWIG `pcbnew` plugin API is being phased out, so the plugin does not depend on it. A small legacy SWIG plugin is still included for KiCad 7/8.
 
@@ -58,7 +64,7 @@ If you installed it earlier under its old name, *Production Release*, uninstall 
 **First run (KiCad 9/10+)**
 
 * Turn on **Preferences → Plugins → Enable KiCad API**, then restart KiCad.
-* The first time the plugin loads, KiCad creates its Python environment and installs `requirements.txt` (kicad-python, reportlab, …). This takes about a minute and needs internet. On Linux it needs `python3-venv` (`Linux/setup.sh` installs it), and the progress window needs `python3-tk`.
+* The first time the plugin loads, KiCad creates its Python environment and installs `requirements.txt` (kicad-python, reportlab, …). This takes about a minute and needs internet. On Linux it needs `python3-venv` (`Linux/setup.sh` installs it).
 * If the button doesn't show up, look for the plugin under *Tools → External Plugins*, and check the warning triangle in the status bar. *Preferences → PCB Editor → Plugins* (KiCad 10) lists the plugin and has its show-button toggle.
 
 The plugin runs the same `kicad_release.py` engine as the command line, so a release made from the button is identical to one from CI. kicad-cli flags are checked against `kicad-cli … --help` at run time, and any flag a newer or older KiCad doesn't support is dropped automatically.
@@ -104,14 +110,17 @@ python3 kicad_release.py [project] [-o OUT] [-n NAME] [-c CONFIG] [--kicad-cli P
 
 ## Tips
 
-* Tag your releases in git (`git tag v1.0`). The folder name then includes `v1.0`, and the assembly/fab covers show it plus the recent git history.
-* Commit before releasing. A `-dirty` suffix in the folder name means that uncommitted changes went into this release.
+* Give each release a version, from the plugin's form or with `git tag v1.0`. The folder name then includes `v1.0`, and the assembly/fab covers show it plus the recent git history.
+* Commit before releasing. A `-dirty` suffix in the folder name means that uncommitted changes in the project folder went into this release.
 
 ## Files in this folder
 
 | Path | What it is |
 |---|---|
 | `kicad_release.py` | The release engine. The command line, CI and both plugins run this file. |
+| `board_version.py` | Saves a version (commit and tag) for the plugins |
+| `plugin/version_form.py` | The form that asks for the version |
+| `tests/` | Tests: `python3 -m unittest discover tests` |
 | `plugin/ipc/` | Plugin source for KiCad 9 and later |
 | `plugin/swig/` | Legacy plugin source for KiCad 7/8 |
 | `plugin/icons/` | Toolbar and package icons |

@@ -13,13 +13,15 @@ import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# Used by both packages, next to the engine
+SHARED = [HERE / "board_version.py", HERE / "plugin" / "version_form.py"]
 ICONS = HERE / "plugin" / "icons"
 ENGINE = HERE / "kicad_release.py"
 LICENSE = HERE.parent / "LICENSE"
 
 # runtime -> (source files, icons) placed in the package's plugins/ folder
 PACKAGES = {
-    "ipc": (["plugin.json", "release_action.py", "requirements.txt"],
+    "ipc": (["plugin.json", "release_action.py", "progress_ui.py", "requirements.txt"],
             ["icon-24.png", "icon-48.png", "icon-dark-24.png", "icon-dark-48.png"]),
     "swig": (["__init__.py"], ["icon-24.png", "icon-dark-24.png"]),
 }
@@ -49,6 +51,8 @@ def build(runtime, engine_version):
         for name in icons:
             add(zf, "plugins/" + name, ICONS / name)
         add(zf, "plugins/kicad_release.py", ENGINE)
+        for path in SHARED:
+            add(zf, "plugins/" + path.name, path)
         if LICENSE.is_file():
             add(zf, "plugins/LICENSE", LICENSE)
         add(zf, "resources/icon.png", ICONS / "icon-64.png")
