@@ -1,0 +1,41 @@
+name: Release Ingot
+
+# Push a tag such as ingot-v1.1.0 to build the plugin, attach the zips to a
+# GitHub release, and generate the files to submit to KiCad.
+on:
+  push:
+    tags: ["ingot-v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the packages
+        run: |
+          rm -rf ingot/dist
+          python3 ingot/build.py
+
+      - name: Check that the tag matches the package version
+        run: |
+          set -- ingot/dist/*ipc*.zip
+          [ $# -eq 1 ] && [ -f "$1" ] || { echo "Expected one IPC package, found: $*"; exit 1; }
+          version=$(unzip -p "$1" metadata.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["versions"][0]["version"])')
+          [ "$TAG" = "ingot-v$version" ] || { echo "Tag $TAG does not match package version $version"; exit 1; }
+          echo "PACKAGE=$1" >> "$GITHUB_ENV"
+
+      - name: Prepare the KiCad submission
+        run: |
+          python3 ingot/publish/prepare_submission.py "$PACKAGE" \
+            --url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$(basename "$PACKAGE")"
+          cd submission && zip -r ../kicad-submission.zip packages
+
+      - name: Create the GitHub release
+        run: gh release create "$TAG" ingot/dist/*.zip kicad-submission.zip --title "Ingot ${TAG#ingot-v}" --generate-notes
