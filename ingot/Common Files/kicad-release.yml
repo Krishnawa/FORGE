@@ -1,10 +1,14 @@
 # Copy to .github/workflows/kicad-release.yml in your hardware repo.
 # Builds the full release on every tag (v*) or on demand, and attaches it to the run.
+# Tag builds are also published as a GitHub Release, unless ERC or DRC reports errors.
 name: KiCad release
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   release:
@@ -13,7 +17,7 @@ jobs:
       image: kicad/kicad:9.0
       options: --user root
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with: { fetch-depth: 0 }          # full history -> git describe gives a meaningful name
       - name: Tools
         run: |
@@ -21,8 +25,31 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           python3 -m pip install --break-system-packages reportlab pypdf pypdfium2 svglib numpy pillow InteractiveHtmlBom
       - name: Build release
-        run: python3 tools/kicad_release.py . --out release --strict   # adjust paths to your repo
-      - uses: actions/upload-artifact@v4
+        run: python3 tools/kicad_release.py . --out release --strict --fail-on-errors   # adjust paths to your repo
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}           # keep the reports when ERC/DRC fails the build
         with:
           name: hardware-release
           path: release/*.zip
+
+  publish:
+    needs: release                        # skipped if the build failed
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write                     # create the GitHub Release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: hardware-release
+          path: release
+      - name: Publish GitHub Release
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" release/*.zip --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" release/*.zip --verify-tag --generate-notes
+          fi
