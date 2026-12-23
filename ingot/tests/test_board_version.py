@@ -7,9 +7,30 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+INGOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(INGOT), str(INGOT / "plugin")]
 import board_version as bv  # noqa: E402
 import kicad_release  # noqa: E402
+import version_form  # noqa: E402
+
+
+class Ui:
+    """Answers forms from a list. Fields that an answer leaves out keep their value."""
+
+    def __init__(self, answers):
+        self.answers, self.shown, self.said = list(answers), [], []
+
+    def ask(self, form, until=None):
+        self.shown.append(form)
+        answer = self.answers.pop(0)
+        if callable(answer):
+            answer = answer(until)
+        return answer and version_form.clean_answer(form, answer)
+
+    def status(self, text):
+        pass
+
+    say = status
 
 
 class Base(unittest.TestCase):
@@ -135,23 +156,49 @@ class Versions(Base):
             bv.save_version(self.dir, "v1.0")
         self.assertEqual(self.git("tag"), "")
 
+    def ask(self, *answers, setup=None):
+        """Runs the version form with these answers. Returns (result, forms shown)."""
+        ui = Ui(answers)
+        return bv.ask_version(self.dir, ui, setup), ui.shown
+
     def test_form_answers(self):
         self.repo()
         self.git("tag", "v1.0")
         self.edit()
-        self.assertFalse(bv.ensure_version(self.dir, lambda q: {"action": "cancel"}))
-        self.assertTrue(bv.ensure_version(self.dir, lambda q: {"action": "skip"}))
+        self.assertIsNone(self.ask({"action": "cancel"})[0])
+        self.assertEqual(self.ask({"action": "skip"})[0]["tag"], "")
         self.assertTrue(self.desc().endswith("-dirty"))
-        questions = []
+        result, shown = self.ask({"action": "save", "version": "v1.0", "note": "n"}, {"action": "save", "version": "v1.1"})
+        self.assertIn("already exists", shown[1]["error"])
+        self.assertEqual((result, self.desc()), ({"tag": "v1.1", "note": "n", "plan": None}, "v1.1"))
 
-        def ask(q):
-            questions.append(q)
-            return {"action": "save", "version": ["v1.0", "v1.1"][len(questions) - 1], "note": "n"}
+    def test_saved_version_can_still_be_published(self):
+        self.repo()
+        self.git("tag", "v1.0")
+        plan = {"repo": "me/b"}
+        result, shown = self.ask({"action": "save", "publish": True}, setup=lambda *a: plan)
+        self.assertEqual((result["tag"], result["plan"], shown[0]["heading"]), ("v1.0", plan, "Build v1.0"))
+        self.git("config", "ingot.published", "v1.0")
+        self.assertEqual(self.ask()[1], [])  # already published: no question
 
-        self.assertTrue(bv.ensure_version(self.dir, ask, log=lambda s: None))
-        self.assertIn("already exists", questions[1]["error"])
-        self.assertEqual((questions[1]["note"], self.desc()), ("n", "v1.1"))
-        self.assertTrue(bv.ensure_version(self.dir, None))  # already saved: no question
+    def test_setup_can_be_skipped_or_cancelled(self):
+        self.repo()
+
+        def stop(error):
+            def setup(*_a):
+                raise error()
+            return setup
+
+        result, shown = self.ask({"action": "save", "publish": True}, {"action": "save"}, setup=stop(bv.Skip))
+        self.assertEqual((result["tag"], result["plan"], len(shown)), ("v1.0", None, 2))
+        self.edit()
+        self.assertIsNone(self.ask({"action": "save", "publish": True}, setup=stop(bv.Cancel))[0])
+        self.assertEqual(self.git("tag"), "v1.0\n")
+
+    def test_git_can_be_installed_while_the_form_is_open(self):
+        with mock.patch.dict(os.environ, {"PATH": "/nowhere"}):
+            result, shown = self.ask({"action": "again"}, {"action": "skip"})
+        self.assertEqual((shown[0]["heading"], len(shown), result["tag"]), ("Git is not installed", 2, ""))
 
     def test_next_version(self):
         self.assertEqual(bv.next_version("v1.9"), "v1.10")

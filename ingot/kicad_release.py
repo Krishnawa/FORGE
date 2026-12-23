@@ -44,7 +44,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-__version__ = "1.2.0"
+__version__ = "1.4.0"
 
 # --------------------------------------------------------------------------- #
 #  Dependency bootstrap                                                        #
@@ -1314,6 +1314,7 @@ class Release:
         self.readme()
         self.package()
         shutil.rmtree(self.work, ignore_errors=True)
+        self.write_summary()
         bad = [s for s in Log.steps if s[1] == "FAILED"]
         print("\nDone: %s" % self.out)
         if bad:
@@ -2555,6 +2556,31 @@ class Release:
                 if p.is_file():
                     zf.write(p, (Path(self.name) / p.relative_to(self.out)).as_posix())
         return "%s (%s)" % (z.name, human(z.stat().st_size))
+
+
+    def write_summary(self):
+        """release.json: what the plugin needs to publish this release."""
+        st, sd = self.part_stats(), self.stack_desc()
+        problems = ["%s failed" % n for n, s, _ in Log.steps if s == "FAILED"]
+        problems += ["%s: %s" % (c, "no readable report" if n is None else "%d error(s)" % n)
+                     for c, n in self.check_errors.items() if n is None or n]
+        layers = "%d layer%s" % (sd["layers"], "" if sd["layers"] == 1 else "s")
+        facts = {
+            "title": self.meta["title"], "git": self.prj.git_desc or "",
+            "description": self.prj.expand(self.board.comments.get("1", "")) or "",
+            "chips": [layers, self.meta["board_size"], "Rev " + self.meta["rev"]],
+            "table": [["Revision", self.meta["rev"]], ["Date", self.meta["date"]],
+                      ["Size", self.meta["board_size"]], ["Layers", str(sd["layers"])],
+                      ["Thickness", sd["thickness"]], ["Finish", sd["finish"]],
+                      ["Parts", "%d placed, %d unique, %d not fitted"
+                       % (st["top"]["total"] + st["bottom"]["total"], st["unique"], st["dnp"])],
+                      ["ERC", self.checks.get("ERC", "not run")], ["DRC", self.checks.get("DRC", "not run")],
+                      ["KiCad", self.kc.version_str]],
+            "problems": problems,
+            "renders": {k: Path(p).relative_to(self.out).as_posix() for k, p in self.renders.items()
+                        if Path(p).exists()},
+        }
+        (self.out / "release.json").write_text(json.dumps(facts, indent=1, ensure_ascii=False), encoding="utf-8")
 
 
 def human(n):

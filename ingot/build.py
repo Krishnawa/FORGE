@@ -14,14 +14,15 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 # Used by both packages, next to the engine
-SHARED = [HERE / "board_version.py", HERE / "plugin" / "version_form.py"]
+SHARED = [HERE / "board_version.py", HERE / "github_publish.py", HERE / "board_readme.py",
+          HERE / "plugin" / "version_form.py"]
 ICONS = HERE / "plugin" / "icons"
 ENGINE = HERE / "kicad_release.py"
 LICENSE = HERE.parent / "LICENSE"
 
 # runtime -> (source files, icons) placed in the package's plugins/ folder
 PACKAGES = {
-    "ipc": (["plugin.json", "release_action.py", "progress_ui.py", "requirements.txt"],
+    "ipc": (["plugin.json", "release_action.py", "progress_ui.py", "forge_anim.py", "requirements.txt"],
             ["icon-24.png", "icon-48.png", "icon-dark-24.png", "icon-dark-48.png"]),
     "swig": (["__init__.py"], ["icon-24.png", "icon-dark-24.png"]),
 }
