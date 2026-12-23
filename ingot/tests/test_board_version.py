@@ -7,9 +7,30 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+INGOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(INGOT), str(INGOT / "plugin")]
 import board_version as bv  # noqa: E402
 import kicad_release  # noqa: E402
+import version_form  # noqa: E402
+
+
+class Ui:
+    """Answers forms from a list. Fields that an answer leaves out keep their value."""
+
+    def __init__(self, answers):
+        self.answers, self.shown, self.said = list(answers), [], []
+
+    def ask(self, form, until=None):
+        self.shown.append(form)
+        answer = self.answers.pop(0)
+        if callable(answer):
+            answer = answer(until)
+        return answer and version_form.clean_answer(form, answer)
+
+    def status(self, text):
+        pass
+
+    say = status
 
 
 class Base(unittest.TestCase):
@@ -135,114 +156,49 @@ class Versions(Base):
             bv.save_version(self.dir, "v1.0")
         self.assertEqual(self.git("tag"), "")
 
+    def ask(self, *answers, setup=None):
+        """Runs the version form with these answers. Returns (result, forms shown)."""
+        ui = Ui(answers)
+        return bv.ask_version(self.dir, ui, setup), ui.shown
+
     def test_form_answers(self):
         self.repo()
         self.git("tag", "v1.0")
         self.edit()
-        self.assertFalse(bv.ensure_version(self.dir, lambda q: {"action": "cancel"}))
-        self.assertTrue(bv.ensure_version(self.dir, lambda q: {"action": "skip"}))
+        self.assertIsNone(self.ask({"action": "cancel"})[0])
+        self.assertEqual(self.ask({"action": "skip"})[0]["tag"], "")
         self.assertTrue(self.desc().endswith("-dirty"))
-        questions = []
+        result, shown = self.ask({"action": "save", "version": "v1.0", "note": "n"}, {"action": "save", "version": "v1.1"})
+        self.assertIn("already exists", shown[1]["error"])
+        self.assertEqual((result, self.desc()), ({"tag": "v1.1", "note": "n", "plan": None}, "v1.1"))
 
-        def ask(q):
-            questions.append(q)
-            return {"action": "save", "version": ["v1.0", "v1.1"][len(questions) - 1], "note": "n"}
-
-        self.assertTrue(bv.ensure_version(self.dir, ask, log=lambda s: None))
-        self.assertIn("already exists", questions[1]["error"])
-        self.assertEqual((questions[1]["note"], self.desc()), ("n", "v1.1"))
-        self.assertTrue(bv.ensure_version(self.dir, None))  # already saved: no question
-
-    def remote(self):
-        path = self.root.parent / "remote.git"
-        self.git("init", "--bare", "-b", "main", str(path))
-        return path
-
-    def refs(self, path):
-        return [l.split()[1] for l in self.git("ls-remote", str(path)).splitlines() if l.split()[1] != "HEAD"]
-
-    def save(self, version, **more):
-        """Runs the form with one answer; later questions are recorded and skipped."""
-        asked = []
-
-        def ask(q):
-            asked.append(q)
-            if len(asked) > 1:
-                return {"action": "skip"}
-            return dict({"action": "save", "version": version, "note": ""}, **more)
-
-        self.assertTrue(bv.ensure_version(self.dir, ask, log=lambda s: None))
-        return asked
-
-    def test_push_only_when_asked(self):
+    def test_saved_version_can_still_be_published(self):
         self.repo()
-        path = self.remote()
-        self.git("remote", "add", "origin", str(path))
-        self.git("tag", "private")
+        self.git("tag", "v1.0")
+        plan = {"repo": "me/b"}
+        result, shown = self.ask({"action": "save", "publish": True}, setup=lambda *a: plan)
+        self.assertEqual((result["tag"], result["plan"], shown[0]["heading"]), ("v1.0", plan, "Build v1.0"))
+        self.git("config", "ingot.published", "v1.0")
+        self.assertEqual(self.ask()[1], [])  # already published: no question
+
+    def test_setup_can_be_skipped_or_cancelled(self):
+        self.repo()
+
+        def stop(error):
+            def setup(*_a):
+                raise error()
+            return setup
+
+        result, shown = self.ask({"action": "save", "publish": True}, {"action": "save"}, setup=stop(bv.Skip))
+        self.assertEqual((result["tag"], result["plan"], len(shown)), ("v1.0", None, 2))
         self.edit()
-        self.assertEqual(self.save("v1.0")[0]["remote"], str(path))
-        self.assertEqual(self.refs(path), [])
-        self.edit("3")
-        self.assertEqual(len(self.save("v1.1", push=True)), 1)
-        self.assertEqual(self.refs(path), ["refs/heads/main", "refs/tags/v1.1", "refs/tags/v1.1^{}"])
+        self.assertIsNone(self.ask({"action": "save", "publish": True}, setup=stop(bv.Cancel))[0])
+        self.assertEqual(self.git("tag"), "v1.0\n")
 
-    def test_push_uses_the_upstream_branch(self):
-        self.repo()
-        path = self.remote()
-        self.git("remote", "add", "hub", str(path))
-        self.git("push", "-u", "hub", "main:trunk")
-        self.edit()
-        self.save("v1.0", push=True)
-        self.assertEqual(self.refs(path), ["refs/heads/trunk", "refs/tags/v1.0", "refs/tags/v1.0^{}"])
-
-    def test_rejected_push_sends_nothing_and_keeps_the_version(self):
-        self.repo()
-        path = self.remote()
-        self.git("remote", "add", "origin", str(path))
-        self.edit("theirs")
-        self.git("commit", "-am", "theirs")
-        self.git("push", "origin", "main")
-        self.git("reset", "--hard", "HEAD~1")
-        self.edit("mine")
-        asked = self.save("v1.0", push=True)
-        self.assertEqual(asked[1]["push_failed"], "v1.0")
-        self.assertIn("newer changes", asked[1]["error"])
-        self.assertEqual((self.refs(path), self.desc()), (["refs/heads/main"], "v1.0"))
-
-    def test_first_push_needs_an_address(self):
-        self.repo()
-        self.edit()
-        asked = self.save("v1.0", push=True, address="my board")
-        self.assertIn("address", asked[1]["error"])
-        self.assertEqual(self.git("tag"), "")
-        path = self.remote()
-        with mock.patch.object(bv, "clean_address", str):  # the test remote is a folder
-            self.assertEqual(len(self.save("v1.0", push=True, address=str(path))), 1)
-        self.assertIn("refs/tags/v1.0", self.refs(path))
-
-    def test_wrong_address_can_be_corrected(self):
-        self.repo()
-        path = self.remote()
-        answers = [{"action": "save", "version": "v1.0", "note": "", "push": True, "address": str(path) + "x"},
-                   {"action": "save", "address": str(path)}]
-        with mock.patch.object(bv, "clean_address", str):
-            self.assertTrue(bv.ensure_version(self.dir, lambda q: answers.pop(0), log=lambda s: None))
-        self.assertIn("refs/tags/v1.0", self.refs(path))
-        self.assertEqual(self.git("remote"), "origin\n")
-
-    def test_failed_address_is_not_kept(self):
-        self.repo()
-        with mock.patch.object(bv, "clean_address", str):
-            self.assertIn("push_failed", self.save("v1.0", push=True, address="/nowhere")[1])
-        self.assertEqual((self.git("remote"), self.desc()), ("", "v1.0"))
-
-    def test_addresses(self):
-        self.assertEqual(bv.clean_address(" github.com/me/b "), "https://github.com/me/b")
-        self.assertEqual(bv.clean_address("git@github.com:me/b.git"), "git@github.com:me/b.git")
-        for bad in ("", "me/b", "--upload-pack=x", "ext::sh -c x", "/tmp/x", "https://github.com"):
-            with self.subTest(bad), self.assertRaises(bv.VersionError):
-                bv.clean_address(bad)
-        self.assertEqual(bv._hide_password("to https://u:tok@github.com/a"), "to https://github.com/a")
+    def test_git_can_be_installed_while_the_form_is_open(self):
+        with mock.patch.dict(os.environ, {"PATH": "/nowhere"}):
+            result, shown = self.ask({"action": "again"}, {"action": "skip"})
+        self.assertEqual((shown[0]["heading"], len(shown), result["tag"]), ("Git is not installed", 2, ""))
 
     def test_next_version(self):
         self.assertEqual(bv.next_version("v1.9"), "v1.10")

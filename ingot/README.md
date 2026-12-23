@@ -50,10 +50,17 @@ The plugin adds a **Ingot** button to the PCB Editor toolbar. When you press it,
 **Versions without a terminal.** If the board has changes that are not committed, or has no version (git tag) yet, Ingot asks for one before it builds. It suggests the next number, such as `v1.1` after `v1.0`, and lists the files it will save. **Save version and build** commits the project's files and tags them, so the release is named `…_v1.1` instead of `…-dirty`. **Build without a version** changes nothing in git. If the project has no git repository, saving the first version creates one in the project folder.
 
 * Only the project folder is committed. New files are added only if they are KiCad files or 3D models, and the `release/` and backup folders are left out.
-* **Also push to GitHub** sends the commit and its version tag, both or neither. It is off each time, and without it everything stays on your computer. If the project has no GitHub address yet, create an empty repository on github.com and paste its address in the form. If the push fails, the version is still saved and you can try again.
-* Pushing uses the GitHub sign-in that git already has on your computer. If it has none, sign in once with GitHub Desktop, or with `gh auth login` and `gh auth setup-git`.
-* With the [CI workflow](#make-it-yours) in the project's repository, a pushed `v*` tag also publishes a GitHub Release with the files.
+* Everything stays on your computer unless you tick **Publish to GitHub when the build is done**.
 * The version is separate from the title block revision (`RevA`), which Ingot doesn't change.
+
+**Publish to GitHub.** Tick the box in the version form, and Ingot builds everything first and then puts it on GitHub:
+
+1. It creates the repository if the board has none. The form asks for the name, description, visibility (private unless you change it), topics, website and license.
+2. It writes the board's `README.md`: a banner, the renders, the board data, the file structure and links to the downloads. The pictures go in `docs/ingot/`. In a README you already have, only the part between Ingot's markers changes.
+3. It pushes the commit and its version tag, both or neither.
+4. It adds a **GitHub Release** on that tag, with the Gerber zip, the zip of the whole release, the PDFs, the BOM and placement files and the STEP model.
+
+You don't need to know git for this. If something is missing, Ingot helps you before the build starts: it links to the git installer, downloads [GitHub CLI](https://cli.github.com) into its own folder after asking, and signs you in with a short code on github.com. There are no keys or passwords to set up, and GitHub CLI keeps the sign-in, not Ingot. If ERC, DRC or a build step found errors, Ingot asks before it publishes. If publishing fails, the build is kept and you can try again, also later: press Ingot again on the unchanged board.
 
 It uses KiCad's new **IPC API plugin system** (`plugin.json` + `kicad-python`). That is the system KiCad 9 introduced and KiCad 10+ keeps building on. The old SWIG `pcbnew` plugin API is being phased out, so the plugin does not depend on it. A small legacy SWIG plugin is still included for KiCad 7/8.
 
@@ -121,7 +128,9 @@ python3 kicad_release.py [project] [-o OUT] [-n NAME] [-c CONFIG] [--kicad-cli P
 |---|---|
 | `kicad_release.py` | The release engine. The command line, CI and both plugins run this file. |
 | `board_version.py` | Saves a version (commit and tag) for the plugins |
-| `plugin/version_form.py` | The form that asks for the version |
+| `github_publish.py` | Signs in to GitHub and publishes a finished release |
+| `board_readme.py` | Writes the board's README and banner |
+| `plugin/version_form.py` | The forms, as a window |
 | `tests/` | Tests: `python3 -m unittest discover tests` |
 | `plugin/ipc/` | Plugin source for KiCad 9 and later |
 | `plugin/swig/` | Legacy plugin source for KiCad 7/8 |

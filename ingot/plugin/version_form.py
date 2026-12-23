@@ -1,56 +1,60 @@
 """
-The form that asks for a version before a release.
+The forms that Ingot shows before and after a build.
 
-describe() gives the texts, which the window and the browser page share.
-ask_window() shows the form with wxPython. See board_version.ensure_version().
+A form is a dict, so that the window and the browser page show the same thing:
+
+    heading, text   what this is about
+    fields          list of {"name", "type", "label", "value"}; type is one of
+                    text, check, choice (with "choices": [[value, label], ...]),
+                    list (read only lines), code (to copy) or link (value is a URL).
+                    "needs": name of a check that must be ticked for this field.
+    buttons         list of [action, label]; the first one is the default
+    cancel          False if the release can't be cancelled any more
+    error           what was wrong with the last answer
+
+The answer is {"action": ..., and the value of each text, check and choice}.
+ask_window() shows a form with wxPython.
 """
+import webbrowser
+
+INPUTS = ("text", "check", "choice")
 
 
-def describe(q):
-    """(heading, explanation, can a version be saved) for a question from ensure_version()."""
-    if q.get("push_failed"):
-        return ("%s was not pushed to GitHub" % q["push_failed"],
-                "The version is saved on this computer, so you can also build now and push it later.", False)
-    skip = "You can still build without a version."
-    if q["blocked"]:
-        return "A version can't be saved now", q["blocked"] + " " + skip, False
-    if not q["repo"]:
-        text = ("This project has no version history yet. Saving a version starts one: "
-                "a git repository in the project folder.")
-    elif q["files"]:
-        text = ("The board has changes that are not in a saved version, "
-                "so the release would be marked \"dirty\".")
-    else:
-        text = "The board is saved in git, but it has no version number yet."
-    if q["last"]:
-        text += " The last version is %s." % q["last"]
-    text += " If the schematic is open, save it first."
-    return "Give this release a version", text, True
+def form(heading, text, fields=(), buttons=(), cancel=True, error=""):
+    return {"heading": heading, "text": text, "fields": list(fields), "buttons": [list(b) for b in buttons],
+            "cancel": cancel, "error": error}
 
 
-ADDRESS_LABEL = "GitHub repository address (create an empty repository on github.com first)"
+def field(kind, name, label, value="", **more):
+    return dict({"type": kind, "name": name, "label": label, "value": value}, **more)
 
 
-def push_label(q):
-    return "Also push to GitHub, with the version tag" + (" (%s)" % q["remote"] if q["remote"] else "")
+def clean_answer(q, data):
+    """Only the fields and actions that the form has, with the right types."""
+    actions = [b[0] for b in q["buttons"]] + (["cancel"] if q["cancel"] else [])
+    if data.get("action") not in actions:
+        raise ValueError("unknown action")
+    out = {"action": data["action"]}
+    for f in q["fields"]:
+        if f["type"] in INPUTS:
+            v = data.get(f["name"], f["value"])
+            out[f["name"]] = v is True if f["type"] == "check" else str(v)
+            if f["type"] == "choice" and out[f["name"]] not in [c[0] for c in f["choices"]]:
+                raise ValueError("unknown choice")
+    return out
 
 
-def buttons(q):
-    """(label of the main button or "", label of the skip button)."""
-    if q.get("push_failed"):
-        return "Try again", "Build without pushing"
-    return "" if q["blocked"] else "Save version and build", "Build without a version"
-
-
-def ask_window(parent, q):
+def ask_window(parent, q, closed=None):
+    """Show the form until a button is pressed, or until closed() is true (then returns None)."""
     import wx
 
-    heading, text, can_save = describe(q)
     dlg = wx.Dialog(parent, title="Ingot", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
     box = wx.BoxSizer(wx.VERTICAL)
+    inputs, dependent = {}, []
+    result = {"action": None}
 
     def add(w, grow=0):
-        box.Add(w, grow, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 12)
+        box.Add(w, grow, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 10)
         return w
 
     def label(s, color=None, bold=False):
@@ -61,53 +65,95 @@ def ask_window(parent, q):
             f = w.GetFont()
             f.SetPointSize(f.GetPointSize() + 3)
             w.SetFont(f.Bold())
-        w.Wrap(460)
+        w.Wrap(480)
         return add(w)
 
-    label(heading, bold=True)
-    label(text)
-    version = note = push = address = None
-    if can_save:
-        label("Version")
-        version = add(wx.TextCtrl(dlg, value=q["version"]))
-        label("What changed (optional)")
-        note = add(wx.TextCtrl(dlg, value=q["note"]))
-        if q["files"]:
-            label("Files that will be saved (%d)" % len(q["files"]))
-            add(wx.ListBox(dlg, choices=q["files"], size=(460, 110)), 1)
-        push = add(wx.CheckBox(dlg, label=push_label(q).replace("&", "&&")))
-        push.SetValue(q["push"])
-        if not q["remote"]:
-            label(ADDRESS_LABEL)
-            address = add(wx.TextCtrl(dlg, value=q["address"]))
-            address.Enable(q["push"])
-            push.Bind(wx.EVT_CHECKBOX, lambda _e: address.Enable(push.GetValue()))
-    elif q.get("push_failed") and q["address"]:
-        label(ADDRESS_LABEL)
-        address = add(wx.TextCtrl(dlg, value=q["address"]))
+    def copy(text):
+        if wx.TheClipboard.Open():
+            wx.TheClipboard.SetData(wx.TextDataObject(text))
+            wx.TheClipboard.Close()
+
+    label(q["heading"], bold=True)
+    label(q["text"])
+    for f in q["fields"]:
+        kind, w = f["type"], None
+        if kind not in ("check", "link"):
+            label(f["label"])
+        if kind == "text":
+            w = add(wx.TextCtrl(dlg, value=f["value"]))
+        elif kind == "check":
+            w = add(wx.CheckBox(dlg, label=f["label"].replace("&", "&&")))
+            w.SetValue(bool(f["value"]))
+        elif kind == "choice":
+            w = add(wx.Choice(dlg, choices=[c[1] for c in f["choices"]]))
+            w.SetSelection([c[0] for c in f["choices"]].index(f["value"]))
+        elif kind == "list":
+            add(wx.ListBox(dlg, choices=f["value"], size=(480, 90)), 1)
+        elif kind == "code":
+            row = wx.BoxSizer(wx.HORIZONTAL)
+            code = wx.TextCtrl(dlg, value=f["value"], style=wx.TE_READONLY | wx.TE_CENTRE)
+            font = code.GetFont()
+            font.SetPointSize(font.GetPointSize() + 6)
+            code.SetFont(font.Bold())
+            row.Add(code, 1, wx.EXPAND)
+            button = wx.Button(dlg, label="Copy")
+            button.Bind(wx.EVT_BUTTON, lambda _e, v=f["value"]: copy(v))
+            row.Add(button, 0, wx.LEFT | wx.EXPAND, 8)
+            add(row)
+        elif kind == "link":
+            button = add(wx.Button(dlg, label=f["label"].replace("&", "&&")))
+            button.Bind(wx.EVT_BUTTON, lambda _e, v=f["value"]: webbrowser.open(v))
+        if w:
+            inputs[f["name"]] = (kind, w, f)
+            if f.get("needs"):
+                dependent.append((f["needs"], w))
     if q["error"]:
         label(q["error"], "#DC2626")
 
+    def enable(_evt=None):
+        for name, w in dependent:
+            w.Enable(inputs[name][1].GetValue())
+
+    enable()
+    for kind, w, _f in inputs.values():
+        if kind == "check":
+            w.Bind(wx.EVT_CHECKBOX, enable)
+
+    def end(action):
+        result["action"] = action
+        dlg.EndModal(wx.ID_OK)
+
     row = wx.BoxSizer(wx.HORIZONTAL)
-    row.Add(wx.Button(dlg, wx.ID_CANCEL, "Cancel"))
+    if q["cancel"]:
+        button = wx.Button(dlg, wx.ID_CANCEL, "Cancel")
+        row.Add(button)
     row.AddStretchSpacer()
-    main_text, skip_text = buttons(q)
-    skip = wx.Button(dlg, wx.ID_NO, skip_text)
-    skip.Bind(wx.EVT_BUTTON, lambda _e: dlg.EndModal(wx.ID_NO))
-    row.Add(skip, 0, wx.LEFT, 24)
-    if main_text:
-        save = wx.Button(dlg, wx.ID_OK, main_text)
-        save.SetDefault()
-        row.Add(save, 0, wx.LEFT, 8)
-    if can_save:
-        version.SetFocus()
-        version.SelectAll()
+    for i, (action, text) in reversed(list(enumerate(q["buttons"]))):
+        button = wx.Button(dlg, label=text.replace("&", "&&"))
+        button.Bind(wx.EVT_BUTTON, lambda _e, a=action: end(a))
+        row.Add(button, 0, wx.LEFT, 8)
+        if i == 0:
+            button.SetDefault()
     box.Add(row, 0, wx.EXPAND | wx.ALL, 12)
     dlg.SetSizerAndFit(box)
+    for kind, w, _f in inputs.values():
+        if kind == "text":
+            w.SetFocus()
+            w.SelectAll()
+            break
+    timer = wx.Timer(dlg)
+    if closed:
+        dlg.Bind(wx.EVT_TIMER, lambda _e: closed() and dlg.IsModal() and end("closed"), timer)
+        timer.Start(300)
     dlg.CentreOnScreen()
-    code = dlg.ShowModal()
-    answer = {"action": {wx.ID_OK: "save", wx.ID_NO: "skip"}.get(code, "cancel"),
-              "version": version.GetValue() if version else "", "note": note.GetValue() if note else "",
-              "push": bool(push and push.GetValue()), "address": address.GetValue() if address else ""}
+    dlg.ShowModal()
+    timer.Stop()
+    answer = {"action": result["action"]}
+    for name, (kind, w, f) in inputs.items():
+        answer[name] = f["choices"][w.GetSelection()][0] if kind == "choice" else w.GetValue()
     dlg.Destroy()
+    if answer["action"] == "closed":
+        return None
+    if not answer["action"]:  # closed with Escape, Cancel or the title bar
+        answer["action"] = "cancel" if q["cancel"] else q["buttons"][-1][0]
     return answer

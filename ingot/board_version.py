@@ -4,14 +4,21 @@ Ingot: save a version of the board in git, without a terminal.
 
 A release is named after `git describe`, so a board with uncommitted changes is
 marked "-dirty". check() reports whether the project needs a version, and
-save_version() commits the project's files and tags them. push_version() sends
-that version to GitHub, only when the user ticks the box for it.
+save_version() commits the project's files and tags them. ask_version() is the form
+for it. Nothing leaves the computer here; see github_publish.py for that.
 """
 import getpass
 import os
 import re
+import shutil
 import subprocess
+import sys
 from pathlib import Path
+
+try:
+    from version_form import field, form
+except ImportError:  # the KiCad 7/8 plugin is a package
+    from .version_form import field, form
 
 # New (untracked) files are only added when they belong to a KiCad project, so a
 # stray file in the folder never ends up in the history. Tracked files always are.
@@ -30,6 +37,14 @@ fp-info-cache
 _autosave-*
 ~*
 """
+
+
+class Skip(Exception):
+    """The user chose to go on without publishing."""
+
+
+class Cancel(Exception):
+    """The user cancelled the release."""
 
 
 class VersionError(Exception):
@@ -51,6 +66,17 @@ class Status:
     @property
     def needs_version(self):
         return bool(self.files) or not self.tag
+
+
+def find_git():
+    """Git may have been installed after KiCad was started, so look where its installer puts it."""
+    if not shutil.which("git"):
+        for var in ("ProgramFiles", "LOCALAPPDATA"):
+            for sub in (("Git", "cmd"), ("Programs", "Git", "cmd")):
+                folder = os.path.join(os.environ.get(var) or "", *sub)
+                if os.path.isfile(os.path.join(folder, "git.exe")):
+                    os.environ["PATH"] += os.pathsep + folder
+                    return
 
 
 def _git(cwd, *args, stdin=None, check=True, timeout=120):
@@ -145,30 +171,42 @@ def clean_version(text):
     return "v" + tag if tag[:1].isdigit() else tag
 
 
-def _identity(project_dir):
-    """git refuses to commit without a name and an email; use the login name if none is set."""
+def identity(project_dir, name="", email=""):
+    """git options with a name and an email, for what the user has not set up.
+
+    git refuses to commit without them. The defaults are the login name on this computer.
+    """
     try:
         user = re.sub(r"[^\w.\-]+", "", getpass.getuser()) or "kicad"
     except Exception:
         user = "kicad"
     args = []
     if not (os.environ.get("GIT_AUTHOR_NAME") or _line(project_dir, "config", "user.name")):
-        args += ["-c", "user.name=" + user]
+        args += ["-c", "user.name=" + (name or user)]
     if not (os.environ.get("GIT_AUTHOR_EMAIL") or _line(project_dir, "config", "user.email")):
-        args += ["-c", "user.email=%s@localhost" % user]
+        args += ["-c", "user.email=" + (email or user + "@localhost")]
     return args
 
 
-def save_version(project_dir, version, note="", create_repo=False):
-    """Commit the project's changes and tag them; returns the tag."""
-    tag = clean_version(version)
+def new_tag(project_dir, text):
+    """The tag for a version that the user typed. Raises VersionError if it can't be used."""
+    tag = clean_version(text)
     if not tag:
         raise VersionError("Enter a version, for example v1.0.")
+    if tag.startswith("-") or _git(project_dir, "check-ref-format", "refs/tags/" + tag, check=False) is None:
+        raise VersionError("\"%s\" can't be used as a version. Use letters, numbers, dots and dashes." % tag)
+    if _tag_exists(project_dir, tag):
+        raise VersionError("Version %s already exists. The next free one is %s."
+                           % (tag, next_version(tag, lambda t: _tag_exists(project_dir, t))))
+    return tag
+
+
+def save_version(project_dir, version, note="", create_repo=False, who=None):
+    """Commit the project's changes and tag them; returns the tag. who: (name, email) to use if git has none."""
+    tag = new_tag(project_dir, version)
     s = check(project_dir)
     if s.blocked:
         raise VersionError(s.blocked)
-    if tag.startswith("-") or _git(project_dir, "check-ref-format", "refs/tags/" + tag, check=False) is None:
-        raise VersionError("\"%s\" can't be used as a version. Use letters, numbers, dots and dashes." % tag)
     if not s.repo:
         if not create_repo:
             raise VersionError("This project is not in a git repository yet.")
@@ -177,11 +215,8 @@ def save_version(project_dir, version, note="", create_repo=False):
         if not ignore.exists():
             ignore.write_text(GITIGNORE, encoding="utf-8")
         s = check(project_dir)
-    if _tag_exists(project_dir, tag):
-        raise VersionError("Version %s already exists. The next free one is %s."
-                           % (tag, next_version(tag, lambda t: _tag_exists(project_dir, t))))
     message = "%s: %s" % (tag, note.strip()) if note.strip() else "Release %s" % tag
-    who = _identity(project_dir)
+    who = identity(project_dir, *(who or ()))
     if s.files:
         root = _line(project_dir, "rev-parse", "--show-toplevel")
         from_stdin = ("--pathspec-from-file=-", "--pathspec-file-nul")
@@ -201,7 +236,7 @@ def save_version(project_dir, version, note="", create_repo=False):
     return tag
 
 
-def _remote(project_dir):
+def remote_name(project_dir):
     """The remote that `git push` would use, or ""."""
     names = _line(project_dir, "remote").split()
     branch = _line(project_dir, "symbolic-ref", "-q", "--short", "HEAD")
@@ -212,104 +247,93 @@ def _remote(project_dir):
     return "origin" if "origin" in names else (names[0] if names else "")
 
 
-def _hide_password(text):
+def hide_password(text):
     return re.sub(r"(\w+://)[^/@\s]+@", r"\1", text)
 
 
 def remote_url(project_dir):
-    name = _remote(project_dir)
-    return _hide_password(_line(project_dir, "remote", "get-url", "--push", name)) if name else ""
+    name = remote_name(project_dir)
+    if not name:
+        return ""
+    written = _line(project_dir, "config", "remote.%s.pushurl" % name) or _line(project_dir, "config", "remote.%s.url" % name)
+    # get-url also applies the user's own abbreviations (url.<base>.insteadOf)
+    return hide_password(written if "github.com" in written
+                         else _line(project_dir, "remote", "get-url", "--push", name))
 
 
-def clean_address(text):
-    """The remote address for what the user typed: "github.com/me/board" -> "https://github.com/me/board"."""
-    url = text.strip()
-    if re.match(r"^(www\.)?github\.com/", url):
-        url = "https://" + url
-    if not re.match(r"^(https://[^\s/]+/\S+|ssh://[^\s/-]\S*|[\w.]+@[\w.\-]+:\S+)$", url):
-        raise VersionError("Enter the address of your GitHub repository, for example https://github.com/you/board.")
-    return url
+def _version_form(s, typed, error):
+    skip = ["skip", "Build without a version"]
+    if not s.git:
+        return form("Git is not installed",
+                    "Ingot uses git, a free program, to keep versions of your board. Install it, then press Check again. "
+                    + ("On Ubuntu or Debian, install the package \"git\"." if sys.platform.startswith("linux")
+                       else "The standard options in its installer are fine."),
+                    [field("link", "", "Open the git download page", "https://git-scm.com/downloads")],
+                    [["again", "Check again"], skip])
+    if s.blocked:
+        return form("A version can't be saved now", s.blocked + " You can still build without a version.",
+                    [], [["again", "Check again"], skip])
+    publish = field("check", "publish", "Publish to GitHub when the build is done"
+                    + (" (%s)" % s.remote if s.remote else ""), typed.get("publish", False))
+    if not s.needs_version:
+        return form("Build %s" % s.tag, "The board is saved as %s and has not changed since." % s.tag,
+                    [publish], [["save", "Build"]], error=error)
+    if not s.repo:
+        text = ("This project has no version history yet. Saving a version starts one: "
+                "a git repository in the project folder.")
+    elif s.files:
+        text = ("The board has changes that are not in a saved version, "
+                "so the release would be marked \"dirty\".")
+    else:
+        text = "The board is saved in git, but it has no version number yet."
+    if s.last:
+        text += " The last version is %s." % s.last
+    fields = [field("text", "version", "Version", typed.get("version") or s.suggestion),
+              field("text", "note", "What changed (optional)", typed.get("note", ""))]
+    if s.files:
+        fields.append(field("list", "", "Files that will be saved (%d)" % len(s.files), s.files))
+    return form("Give this release a version", text + " If the schematic is open, save it first.",
+                fields + [publish], [["save", "Save version and build"], skip], error=error)
 
 
-def push_version(project_dir, tag):
-    """Push the current branch and this version's tag, both or neither."""
-    remote = _remote(project_dir)
-    refs = ["refs/tags/" + tag]
-    branch = _line(project_dir, "symbolic-ref", "-q", "--short", "HEAD")
-    if branch:
-        target = "refs/heads/" + branch
-        if _line(project_dir, "config", "branch.%s.remote" % branch) == remote:
-            target = _line(project_dir, "config", "branch.%s.merge" % branch) or target
-        refs.insert(0, "HEAD:" + target)
-    try:
-        # A sign-in window may open, so allow time for it.
-        _git(project_dir, "push", "--atomic", "-u", remote, *refs, timeout=300)
-    except VersionError as e:
-        text = _hide_password(str(e))
-        if re.search(r"non-fast-forward|fetch first", text):
-            text = "GitHub has newer changes that are not on this computer. Pull them first, then try again."
-        elif re.search(r"could not read (Username|Password)|Authentication failed|Permission denied", text):
-            text = ("GitHub did not accept the sign-in from this computer. Sign in once with GitHub Desktop, "
-                    "or with \"gh auth login\" and \"gh auth setup-git\", then try again.")
-        elif re.search(r"[Rr]epository.* not found", text):
-            text = "GitHub can't find this repository, or your account can't open it. Create it on GitHub first."
-        raise VersionError(text)
+def ask_version(project_dir, ui, setup):
+    """Offer to save a version, and to publish it. Returns None if the user cancelled the release.
 
-
-def _push(project_dir, tag, address, ask, log):
-    """Push, and let the user retry. Returns False if the user cancelled the release.
-
-    address is the one typed for a project that has no remote yet. It is only kept
-    once a push to it has worked, so a mistyped one can be corrected.
+    Otherwise returns {"tag": ..., "note": ..., "plan": ...}. setup(project_dir, tag, ui) prepares
+    publishing; it returns the plan, or raises Skip or Cancel. Without a plan nothing is published.
+    ui has ask(form, until=None), status(text) and say(text).
     """
+    typed, error, plan = {}, "", None
+    nothing = {"tag": "", "note": "", "plan": None}
     while True:
-        try:
-            if address:
-                _git(project_dir, "remote", "add", "origin", clean_address(address))
-            push_version(project_dir, tag)
-        except VersionError as e:
-            log("[Ingot] could not push %s: %s" % (tag, e))
-            answer = ask({"push_failed": tag, "error": str(e), "address": address})
-            if address:
-                _git(project_dir, "remote", "remove", "origin", check=False)
-                address = answer.get("address") or address
-            if answer["action"] == "save":
-                continue
-            return answer["action"] != "cancel"
-        log("[Ingot] pushed version %s to %s" % (tag, remote_url(project_dir)))
-        return True
-
-
-def ensure_version(project_dir, ask, log=print):
-    """Offer to save a version if the board needs one. Returns False if the user cancelled.
-
-    ask(question) shows the form (see version_form.py) and returns
-    {"action": "save", "skip" or "cancel", "version": ..., "note": ..., "push": bool, "address": ...}.
-    """
-    typed = {}
-    error = ""
-    while True:
+        find_git()
         s = check(project_dir)
-        if not s.git:
-            log("[Ingot] " + s.blocked + " Building without a version.")
-            return True
-        if not s.blocked and not s.needs_version:
-            return True
-        answer = ask({"repo": s.repo, "last": s.last or "", "files": s.files, "blocked": s.blocked or "",
-                      "version": typed.get("version") or s.suggestion, "note": typed.get("note", ""),
-                      "push": typed.get("push", False), "address": typed.get("address", ""),
-                      "remote": s.remote, "error": error})
-        if answer["action"] == "cancel":
-            return False
-        if answer["action"] != "save":
-            return True
-        typed = answer
-        push = answer.get("push")
+        if s.repo and not s.blocked and not s.needs_version \
+                and _line(project_dir, "config", "--local", "ingot.published") == s.tag:
+            return dict(nothing, tag=s.tag)
+        typed = dict(typed, **ui.ask(_version_form(s, typed, error)))
+        if typed["action"] == "cancel":
+            return None
+        if typed["action"] == "skip":
+            return nothing
+        if typed["action"] == "again":
+            continue
+        new = s.needs_version
         try:
-            address = clean_address(answer.get("address", "")) if push and not s.remote else ""
-            tag = save_version(project_dir, answer["version"], answer["note"], create_repo=True)
+            tag = new_tag(project_dir, typed["version"]) if new else s.tag
+            if typed["publish"] and not plan:
+                plan = setup(project_dir, tag, ui)
+            if new:
+                ui.status("Saving the version")
+                save_version(project_dir, tag, typed["note"], create_repo=True, who=(plan or {}).get("who"))
+                ui.say("[Ingot] saved version %s" % tag)
         except VersionError as e:
             error = str(e)
             continue
-        log("[Ingot] saved version %s" % tag)
-        return _push(project_dir, tag, address, ask, log) if push else True
+        except Skip:
+            typed["publish"], error = False, "Publishing is off. You can turn it on again below."
+            continue
+        except Cancel:
+            return None
+        return {"tag": tag, "note": typed.get("note", "").strip() if new else "",
+                "plan": plan if typed["publish"] else None}

@@ -58,24 +58,42 @@ class Progress:
         self.rc = 1
         self.can_ask = True
         self.question = None
+        self.link = ""  # address of the published release
+        self.built = False
         self._reply = None
         self._answered = threading.Event()
 
     # -- called by the job
-    def ask(self, question):
-        """Show the version form and wait for the answer. Without a display, build without a version."""
+    def ask(self, question, until=None):
+        """Show a form and wait for the answer. Returns None once until() is true.
+
+        Without a display, everything that can be skipped is skipped.
+        """
         with self.lock:
             if not self.can_ask:
-                return {"action": "skip"}
-            self.step = "Waiting for a version"
+                return self._no_answer(question)
+            self.step = question["heading"]
             self.question = question
             self._answered.clear()
         asked = time.time()
-        self._answered.wait()
+        while not self._answered.wait(0.3):
+            if until and until():
+                self.answer(None)
         with self.lock:
             self.t0 += time.time() - asked  # the time spent on the form is not build time
-            self.step = "Saving the version"
+            self.step = "Working"
             return self._reply
+
+    @staticmethod
+    def _no_answer(question):
+        actions = [b[0] for b in question["buttons"]]
+        return dict(version_form.clean_answer(question, {"action": "skip" if "skip" in actions else actions[0]}))
+
+    def status(self, text):
+        self.prepare(text)
+
+    def say(self, text):
+        print(text, flush=True)
 
     def prepare(self, text):
         with self.lock:
@@ -104,13 +122,17 @@ class Progress:
     def no_display(self):
         with self.lock:
             self.can_ask = False
-        self.answer({"action": "skip"})
+            question = self.question
+        if question:
+            self.answer(self._no_answer(question))
 
     def snapshot(self, log_from=0):
         with self.lock:
             done = self.state != "running"
             head, percent = self.step, 0
-            if self.index:
+            if self.built:
+                percent = 100
+            elif self.index:
                 head = "Step %d of %d: %s" % (self.index, self.total, self.step)
                 percent = 100 * (self.index - 1) // self.total
             if done:
@@ -119,7 +141,7 @@ class Progress:
                     percent = 100
             return {"title": self.title, "head": head, "percent": percent, "state": self.state,
                     "done": done, "elapsed": clock((self.t1 or time.time()) - self.t0),
-                    "out": self.out, "log": "".join(self.log[log_from:]), "log_next": len(self.log)}
+                    "out": self.out, "link": self.link, "log": "".join(self.log[log_from:]), "log_next": len(self.log)}
 
 
 class Tee:
@@ -271,9 +293,12 @@ def run_window(progress):
     open_btn = wx.Button(panel, label="Open release folder")
     open_btn.Disable()
     close_btn = wx.Button(panel, label="Cancel")
+    link_btn = wx.Button(panel, label="View on GitHub")
+    link_btn.Hide()
 
     buttons = wx.BoxSizer(wx.HORIZONTAL)
     buttons.Add(open_btn)
+    buttons.Add(link_btn, 0, wx.LEFT, 8)
     buttons.AddStretchSpacer()
     buttons.Add(close_btn)
     forge = forge_panel(panel)
@@ -313,13 +338,18 @@ def run_window(progress):
             head.Refresh()
             close_btn.SetLabel("Close")
             open_btn.Enable(bool(s["out"]))
+            link_btn.Show(bool(s["link"]))
+            panel.Layout()
             frame.RequestUserAttention()
         if progress.question and not seen["form"]:
             seen["form"] = True
             forge.stop("running")
-            reply = version_form.ask_window(frame, progress.question)
+            question = progress.question
+            reply = version_form.ask_window(frame, question, lambda: progress.question is not question)
             seen["form"] = False
-            if reply["action"] == "cancel":
+            if reply is None:
+                forge.play()
+            elif reply["action"] == "cancel":
                 frame.Close(True)
             else:
                 progress.answer(reply)
@@ -342,6 +372,7 @@ def run_window(progress):
     frame.Bind(wx.EVT_CLOSE, on_close)
     close_btn.Bind(wx.EVT_BUTTON, lambda _e: frame.Close())
     open_btn.Bind(wx.EVT_BUTTON, lambda _e: open_folder(progress.out))
+    link_btn.Bind(wx.EVT_BUTTON, lambda _e: webbrowser.open(progress.link))
     forge.play()
     refresh()
     timer.Start(200)
@@ -367,7 +398,10 @@ label{display:block;margin:14px 0 4px}
 input[type=checkbox]{width:auto;margin:0 8px 0 0}
 input:not([type=checkbox]){width:100%;box-sizing:border-box;font:inherit;padding:8px;background:#111827;color:#fff;border:1px solid #64748B}
 button{font:inherit;padding:8px 14px;margin:18px 8px 0 0;cursor:pointer}
-#files{height:auto;max-height:22vh}
+.list{height:auto;max-height:22vh}#explain{white-space:pre-line}
+select{width:100%;font:inherit;padding:8px;background:#111827;color:#fff;border:1px solid #64748B}
+.code{font:bold 28px ui-monospace,monospace;color:#fff;letter-spacing:2px;margin-right:12px;user-select:all}
+a{color:#A5B4FC}
 header{display:flex;gap:16px;align-items:center;justify-content:space-between}
 header div{min-width:0}canvas{flex:none;width:132px;height:98px}
 .ok{color:#4ADE80}.warn{color:#FBBF24}.failed{color:#F87171}
@@ -375,16 +409,7 @@ header div{min-width:0}canvas{flex:none;width:132px;height:98px}
 <header><div><h1 id="head" role="status">Starting</h1><p id="title"></p></div>
 <canvas id="forge" width="264" height="196" aria-hidden="true"></canvas></header>
 <progress id="bar" max="100" value="0" aria-label="Release progress"></progress>
-<form id="form" hidden>
-<p id="explain"></p>
-<div id="fields"><label for="version">Version</label><input id="version" autocomplete="off">
-<label for="note">What changed (optional)</label><input id="note" autocomplete="off">
-<label><input id="push" type="checkbox"><span id="pushlabel"></span></label>
-<div id="filebox"><p>Files that will be saved</p><pre id="files"></pre></div></div>
-<div id="addressbox"><label for="address" id="addresslabel"></label><input id="address" autocomplete="off"></div>
-<p id="error" class="failed" role="alert"></p>
-<button id="save" value="save">Save version and build</button><button id="skip" value="skip"></button><button value="cancel">Cancel</button>
-</form>
+<form id="form" hidden></form>
 <p>Elapsed <span id="elapsed">0:00</span></p><p id="out"></p><pre id="log"></pre>
 <script>
 const $ = id => document.getElementById(id);
@@ -407,43 +432,65 @@ function animate(now) {
 }
 requestAnimationFrame(animate);
 function end(text, cls) { still = cls; $("head").textContent = text; $("head").className = cls; document.title = "Ingot: " + text; }
-let asking = false;
+let asked = null;  // the question on the page, as text
+function el(tag, props, parent) { const e = Object.assign(document.createElement(tag), props); parent.append(e); return e; }
 function ask(q) {
-  $("form").hidden = !q; still = q ? "running" : "";
-  if (!q) { asking = false; return; }
+  const form = $("form"), text = q && JSON.stringify(q);
+  form.hidden = !q; still = q ? "running" : "";
+  if (!q) { asked = null; return; }
   $("head").textContent = q.heading; document.title = "Ingot: " + q.heading;
-  if (asking) return;
-  asking = true;
-  $("explain").textContent = q.text; $("error").textContent = q.error;
-  $("fields").hidden = !q.can_save;
-  $("save").textContent = q.main_text; $("save").hidden = !q.main_text; $("skip").textContent = q.skip_text;
-  $("address").value = q.address || ""; $("address").disabled = false; $("addresslabel").textContent = q.address_label;
-  $("addressbox").hidden = q.can_save ? !!q.remote : !q.address;
-  if (!q.can_save) return;
-  $("version").value = q.version; $("note").value = q.note;
-  $("files").textContent = q.files.join("\\n"); $("filebox").hidden = !q.files.length;
-  $("push").checked = q.push; $("pushlabel").textContent = q.push_label;
-  $("push").onchange();
-    $("version").select();
+  if (asked === text) return;
+  asked = text;
+  form.replaceChildren();
+  el("p", {id: "explain", textContent: q.text}, form);
+  const inputs = {};
+  q.fields.forEach((f, i) => {
+    const id = "f" + i;
+    if (f.type === "link") { el("a", {href: f.value, target: "_blank", rel: "noopener", textContent: f.label}, el("p", {}, form)); return; }
+    if (f.type === "check") {
+      const box = el("label", {}, form);
+      inputs[f.name] = el("input", {type: "checkbox", id: f.name, checked: f.value}, box);
+      box.append(f.label);
+      return;
+    }
+    el("label", {htmlFor: f.name || id, textContent: f.label}, form);
+    if (f.type === "text") inputs[f.name] = el("input", {id: f.name, value: f.value, autocomplete: "off"}, form);
+    if (f.type === "list") el("pre", {className: "list", textContent: f.value.join("\\n")}, form);
+    if (f.type === "choice") {
+      inputs[f.name] = el("select", {id: f.name}, form);
+      f.choices.forEach(c => el("option", {value: c[0], textContent: c[1]}, inputs[f.name]));
+      inputs[f.name].value = f.value;
+    }
+    if (f.type === "code") {
+      const row = el("p", {}, form);
+      el("span", {className: "code", textContent: f.value}, row);
+      el("button", {type: "button", textContent: "Copy", onclick: () => navigator.clipboard.writeText(f.value)}, row);
+    }
+  });
+  const enable = () => q.fields.forEach(f => { if (f.needs) inputs[f.name].disabled = !inputs[f.needs].checked; });
+  enable(); form.onchange = enable;
+  if (q.error) { el("p", {id: "error", className: "failed", textContent: q.error}, form).setAttribute("role", "alert"); }
+  q.buttons.concat(q.cancel ? [["cancel", "Cancel"]] : []).forEach(b => el("button", {value: b[0], textContent: b[1]}, form));
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const reply = {action: e.submitter ? e.submitter.value : q.buttons[0][0]};
+    for (const [name, i] of Object.entries(inputs)) reply[name] = i.type === "checkbox" ? i.checked : i.value;
+    form.hidden = true;
+    try { await fetch("answer", {method: "POST", body: JSON.stringify(reply)}); } catch (err) { /* poll() reports it */ }
+    asked = null;
+  };
+  const first = form.querySelector("input:not([type=checkbox])");
+  if (first) first.select();
 }
-$("push").onchange = () => { $("address").disabled = !$("push").checked; };
-$("form").onsubmit = async e => {
-  e.preventDefault();
-  const action = e.submitter ? e.submitter.value : "save";
-  $("form").hidden = true;
-  try {
-    await fetch("answer", {method: "POST", body: JSON.stringify({action, version: $("version").value, note: $("note").value,
-      push: $("push").checked, address: $("address").value})});
-  } catch (err) { /* poll() reports a lost connection */ }
-  asking = false;
-};
 async function poll() {
   try {
     const s = await (await fetch("state?from=" + next)).json();
     misses = 0; next = s.log_next;
     $("title").textContent = s.title; $("bar").value = s.percent; $("elapsed").textContent = s.elapsed;
     if (s.log) { $("log").textContent += s.log; $("log").scrollTop = $("log").scrollHeight; }
-    if (s.done) { end(s.head, s.state); if (s.out) $("out").textContent = "Release folder: " + s.out; return; }
+    if (s.done) { end(s.head, s.state); if (s.out) $("out").textContent = "Release folder: " + s.out;
+      if (s.link) el("a", {href: s.link, textContent: "View the release on GitHub"}, el("p", {}, $("out")));
+      return; }
     $("head").textContent = s.head; document.title = s.percent + "% Ingot";
     ask(s.question);
   } catch (e) {
@@ -477,11 +524,11 @@ def run_browser(progress, worker, open_url=webbrowser.open):
                 code = 400
                 try:
                     data = json.loads(self.rfile.read(min(int(self.headers["Content-Length"]), 100000)))
-                    if self.path == base + "answer" and data["action"] in ("save", "skip", "cancel"):
-                        reply = {k: str(data.get(k, "")) for k in ("action", "version", "note", "address")}
-                        progress.answer(dict(reply, push=data.get("push") is True))
+                    question = progress.question
+                    if self.path == base + "answer" and question:
+                        progress.answer(version_form.clean_answer(question, data))
                         code = 204
-                except (KeyError, TypeError, ValueError):
+                except (AttributeError, KeyError, TypeError, ValueError):
                     pass
             self.send_response(code)
             self.send_header("Content-Length", "0")
@@ -499,14 +546,7 @@ def run_browser(progress, worker, open_url=webbrowser.open):
                 n = query.rpartition("=")[2]
                 snap = progress.snapshot(int(n) if n.isdigit() else 0)
                 final = snap["done"]
-                q = progress.question
-                if q:
-                    heading, text, can_save = version_form.describe(q)
-                    main_text, skip_text = version_form.buttons(q)
-                    q = dict(q, heading=heading, text=text, can_save=can_save, main_text=main_text,
-                             skip_text=skip_text, push_label=version_form.push_label(q) if can_save else "",
-                             address_label=version_form.ADDRESS_LABEL)
-                snap["question"] = q
+                snap["question"] = progress.question
                 code, kind, body = 200, "application/json", json.dumps(snap).encode("utf-8")
             else:
                 code, kind, body = 404, "text/plain", b""
@@ -533,7 +573,9 @@ def run_browser(progress, worker, open_url=webbrowser.open):
             # Browsers slow down hidden tabs to one poll a minute, so allow for that.
             if progress.question and time.time() - last_poll[0] > 180:
                 print("[Ingot] the page was closed", flush=True)
-                progress.answer({"action": "cancel"})
+                q = progress.question
+                progress.answer(version_form.clean_answer(
+                    q, {"action": "cancel" if q["cancel"] else q["buttons"][-1][0]}))
         final_seen.wait(10)  # let the page show the result before the server goes away
         return True
     finally:

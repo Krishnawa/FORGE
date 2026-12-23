@@ -4,8 +4,8 @@ Ingot: IPC API plugin (KiCad 9, 10 and later).
 
 KiCad launches this file when you press the toolbar button in the PCB Editor.
 It connects back to KiCad through the IPC API (kicad-python / kipy), saves the
-board, offers to save a version if it has changes, then runs kicad_release.py against
-the open project and shows progress.
+board, offers to save a version if it has changes, runs kicad_release.py against the
+open project, shows progress, and publishes the result to GitHub if asked to.
 """
 import os
 import sys
@@ -75,7 +75,10 @@ def release(progress):
         return
     progress.title = "%s  \u00b7  KiCad %s" % (pcb, version)
     import board_version
-    if not board_version.ensure_version(os.path.dirname(pcb), progress.ask):
+    import github_publish
+    project = os.path.dirname(pcb)
+    version = board_version.ask_version(project, progress, github_publish.setup)
+    if version is None:
         progress.finish("warn", "Release cancelled")
         return
     # The engine may have to install Python packages before its first step.
@@ -84,11 +87,16 @@ def release(progress):
     kicad_release.Log.on_step = progress.on_step
     rc, out = kicad_release.run_release(build_argv(pcb, cli))
     failed = [name for name, status, _ in kicad_release.Log.steps if status == "FAILED"]
+    published = ""
+    if version["plan"]:
+        progress.built = True
+        done, progress.link = github_publish.publish(project, str(out), version, progress)
+        published = " and published to GitHub" if done else ", not published to GitHub"
     if failed:
         progress.finish("warn", "Finished, but %d step(s) failed: %s" % (len(failed), ", ".join(failed)),
                         str(out), rc)
     else:
-        progress.finish("ok", "Release finished", str(out), rc)
+        progress.finish("warn" if version["plan"] and not done else "ok", "Release finished" + published, str(out), rc)
 
 
 def main():

@@ -10,7 +10,7 @@ import sys
 import pcbnew
 import wx
 
-from . import board_version, version_form
+from . import board_version, github_publish, version_form
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -20,6 +20,25 @@ def current_step(log):
     with open(log, encoding="utf-8", errors="replace") as fh:
         steps = re.findall(r"^ *\[ *(\d+)/(\d+)\] (.+) \.\.\.$", fh.read(), re.M)
     return (int(steps[-1][0]), int(steps[-1][1]), steps[-1][2]) if steps else None
+
+
+class Ui:
+    """What board_version and github_publish need to talk to the user."""
+
+    def __init__(self):
+        self.busy = None
+
+    def ask(self, form, until=None):
+        self.busy = None
+        return version_form.ask_window(None, form, until)
+
+    def status(self, text):
+        self.busy = None
+        self.busy = wx.BusyInfo(text + " ...")
+        wx.Yield()
+
+    def say(self, text):
+        print(text)
 
 
 class IngotPlugin(pcbnew.ActionPlugin):
@@ -41,7 +60,11 @@ class IngotPlugin(pcbnew.ActionPlugin):
             pcbnew.SaveBoard(pcb, board)
         except Exception:
             pass
-        if not board_version.ensure_version(os.path.dirname(pcb), lambda q: version_form.ask_window(None, q)):
+        project = os.path.dirname(pcb)
+        ui = Ui()
+        version = board_version.ask_version(project, ui, github_publish.setup)
+        ui.busy = None
+        if version is None:
             return
         exe = sys.executable
         # On Windows/macOS sys.executable inside KiCad can be the KiCad binary itself.
@@ -66,6 +89,11 @@ class IngotPlugin(pcbnew.ActionPlugin):
                 wx.Yield()
         dlg.Destroy()
         text = open(log, encoding="utf-8", errors="replace").read()
+        if version["plan"]:
+            out = re.search(r"^Done: (.+)$", text, re.M)
+            done, link = github_publish.publish(project, out.group(1), version, ui, exe) if out else (False, "")
+            ui.busy = None
+            text += "\n" + ("Published to GitHub: %s" % link if done else "Not published to GitHub.")
         tail = "\n".join(text.strip().splitlines()[-25:])
         wx.MessageBox(tail, "Ingot " + ("finished" if p.returncode == 0 else "finished with errors"))
         out = os.path.join(os.path.dirname(pcb), "release")
