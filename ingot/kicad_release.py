@@ -1262,6 +1262,7 @@ class Release:
         self.holes = []
         self.renders = {}
         self.checks = {}
+        self.check_errors = {}  # check name -> number of errors, None if the report is unreadable
 
     # ------------------------------------------------------------------ run
     def run(self):
@@ -1300,7 +1301,16 @@ class Release:
         print("\nDone: %s" % self.out)
         if bad:
             print("%d step(s) failed: %s" % (len(bad), ", ".join(s[0] for s in bad)))
-        return 1 if bad and self.args.strict else 0
+        failed = bool(bad and self.args.strict)
+        if self.args.fail_on_errors:
+            for check, n in self.check_errors.items():
+                if n is None:
+                    print("%s failed: no readable report" % check)
+                    failed = True
+                elif n:
+                    print("%s failed: %d error(s), see 05_Reports" % (check, n))
+                    failed = True
+        return 1 if failed else 0
 
     # ------------------------------------------------------------------ checks
     @step("ERC report")
@@ -1312,7 +1322,7 @@ class Release:
         out = self.d["reports"] / ("%s-ERC.json" % self.short)
         self.kc.run("sch", "erc", "--format", "json", "--severity-all", "-o", out, self.prj.sch, check=False)
         self.kc.run("sch", "erc", "--severity-all", "-o", out.with_suffix(".rpt"), self.prj.sch, check=False)
-        self.checks["ERC"] = self._count_violations(out)
+        self.checks["ERC"] = self._count_violations("ERC", out)
         return self.checks["ERC"]
 
     @step("DRC report")
@@ -1323,26 +1333,31 @@ class Release:
         par = ["--schematic-parity"] if self.prj.sch.exists() else []
         self.kc.run("pcb", "drc", "--format", "json", "--severity-all", *par, "-o", out, self.prj.pcb, check=False)
         self.kc.run("pcb", "drc", "--severity-all", *par, "-o", out.with_suffix(".rpt"), self.prj.pcb, check=False)
-        self.checks["DRC"] = self._count_violations(out)
+        self.checks["DRC"] = self._count_violations("DRC", out)
         return self.checks["DRC"]
 
-    def _count_violations(self, path):
+    def _count_violations(self, check, path):
         try:
             data = json.loads(Path(path).read_text(encoding="utf-8"))
         except Exception:
+            self.check_errors[check] = None
             return "see report"
-        counts = {"error": 0, "warning": 0}
+        counts = {"error": 0, "warning": 0, "excluded": 0}
         def walk(v):
             if isinstance(v, dict):
                 if "severity" in v and "type" in v:
-                    counts[v["severity"]] = counts.get(v["severity"], 0) + 1
+                    # violations the designer excluded in KiCad are accepted, not errors
+                    sev = "excluded" if v.get("excluded") else v["severity"]
+                    counts[sev] = counts.get(sev, 0) + 1
                 for x in v.values():
                     walk(x)
             elif isinstance(v, list):
                 for x in v:
                     walk(x)
         walk(data)
-        return "%d errors, %d warnings" % (counts.get("error", 0), counts.get("warning", 0))
+        self.check_errors[check] = counts["error"]
+        res = "%d errors, %d warnings" % (counts["error"], counts["warning"])
+        return res + (", %d excluded" % counts["excluded"] if counts["excluded"] else "")
 
     # ------------------------------------------------------------------ data
     @step("Netlist (KiCad + XML)")
@@ -2546,6 +2561,8 @@ def build_parser():
     ap.add_argument("--no-zip", action="store_true", help="do not build the release zip")
     ap.add_argument("--no-auto-install", action="store_true", help="never pip install missing packages")
     ap.add_argument("--strict", action="store_true", help="exit with code 1 if any step failed (for CI)")
+    ap.add_argument("--fail-on-errors", action="store_true",
+                    help="exit with code 1 if ERC or DRC reports errors (for CI)")
     ap.add_argument("--version", action="version", version=__version__)
     return ap
 

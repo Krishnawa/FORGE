@@ -86,10 +86,11 @@ Works with KiCad **7, 8, 9 and 10**. It turns on extra outputs when the KiCad ve
 
 ```
 python3 kicad_release.py [project] [-o OUT] [-n NAME] [-c CONFIG] [--kicad-cli PATH]
-                         [--no-ibom] [--no-zip] [--no-auto-install] [--strict]
+                         [--no-ibom] [--no-zip] [--no-auto-install] [--strict] [--fail-on-errors]
 ```
 
 * `--strict` exits with code 1 if any step failed. Use it in CI.
+* `--fail-on-errors` exits with code 1 if ERC or DRC reports errors. Warnings and violations you excluded in KiCad don't count. The release is still built, so you can read the reports.
 * If a step fails, the others still run, and the console and README.md show which step failed.
 
 ## Make it yours
@@ -99,7 +100,7 @@ python3 kicad_release.py [project] [-o OUT] [-n NAME] [-c CONFIG] [--kicad-cli P
 * **DNP.** DNP parts are taken from the KiCad *Do not populate* attribute, or from a `DNP` field. They get a red cross on the assembly drawing and are left out of the JLCPCB BOM/CPL.
 * **Fab drawing extras.** Anything you draw on `Dwgs.User` / `Cmts.User` (for example extra dimensions or notes) is overlaid on the fabrication drawing.
 * **Notes and overrides.** Copy `Common Files/kicad_release.example.json` next to your `.kicad_pro` as `kicad_release.json` to change the fab notes, assembly notes, company, revision and more.
-* **CI.** `ci/kicad-release.yml` is a GitHub Actions workflow. It builds the full release on every `v*` tag in the official `kicad/kicad:9.0` container.
+* **CI.** [`Common Files/kicad-release.yml`](Common%20Files/kicad-release.yml) is a GitHub Actions workflow. Copy it to `.github/workflows/` in your hardware repo, and `kicad_release.py` to `tools/`. On every `v*` tag it builds the full release in the official `kicad/kicad:9.0` container and publishes the zip as a GitHub Release. If ERC or DRC reports errors, the run fails and nothing is published, but the zip is still attached to the run.
 
 ## Tips
 
