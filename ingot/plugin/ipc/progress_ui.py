@@ -18,6 +18,7 @@ import traceback
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import forge_anim
 import version_form
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -182,6 +183,61 @@ def window_available():
         return False
 
 
+def forge_panel(parent):
+    """The hammer and anvil. Call play() to start it and stop(state) to end it."""
+    import wx
+
+    frames = forge_anim.working()
+
+    class Forge(wx.Panel):
+        def __init__(self):
+            wx.Panel.__init__(self, parent, size=parent.FromDIP(wx.Size(forge_anim.WIDTH, forge_anim.HEIGHT)))
+            self.SetMinSize(self.GetSize())
+            self.SetBackgroundStyle(wx.BG_STYLE_PAINT)
+            self.shapes = forge_anim.still("running")
+            self.t0 = time.time()
+            self.timer = wx.Timer(self)
+            self.Bind(wx.EVT_TIMER, self.advance, self.timer)
+            self.Bind(wx.EVT_PAINT, self.paint)
+
+        def play(self):
+            if not self.timer.IsRunning():
+                self.t0 = time.time()
+                self.timer.Start(1000 // forge_anim.FPS)
+
+        def stop(self, state):
+            self.timer.Stop()
+            self.shapes = forge_anim.still(state)
+            self.Refresh()
+
+        def advance(self, _evt):
+            # From the clock, so that a busy computer drops frames instead of slowing the hammer.
+            self.shapes = frames[int((time.time() - self.t0) * forge_anim.FPS) % len(frames)]
+            self.Refresh()
+
+        def paint(self, _evt):
+            dc = wx.AutoBufferedPaintDC(self)
+            dc.SetBackground(wx.Brush(parent.GetBackgroundColour()))
+            dc.Clear()
+            gc = wx.GraphicsContext.Create(dc)
+            if not gc:
+                return
+            scale = self.GetClientSize().width / forge_anim.WIDTH
+            gc.Scale(scale, scale)
+            gc.SetPen(wx.TRANSPARENT_PEN)
+            for color, alpha, points in self.shapes:
+                c = wx.Colour(color)
+                gc.SetBrush(wx.Brush(wx.Colour(c.Red(), c.Green(), c.Blue(), int(255 * alpha))))
+                path = gc.CreatePath()
+                path.MoveToPoint(*points[0])
+                for point in points[1:]:
+                    path.AddLineToPoint(*point)
+                path.CloseSubpath()
+                gc.FillPath(path)
+
+    return Forge()
+
+
 def run_window(progress):
     import wx
 
@@ -220,8 +276,17 @@ def run_window(progress):
     buttons.Add(open_btn)
     buttons.AddStretchSpacer()
     buttons.Add(close_btn)
+    forge = forge_panel(panel)
+    texts = wx.BoxSizer(wx.VERTICAL)
+    texts.AddStretchSpacer()
+    texts.Add(head, 0, wx.EXPAND)
+    texts.Add(title, 0, wx.EXPAND | wx.TOP, 10)
+    texts.AddStretchSpacer()
+    top = wx.BoxSizer(wx.HORIZONTAL)
+    top.Add(texts, 1, wx.EXPAND | wx.RIGHT, 12)
+    top.Add(forge)
     box = wx.BoxSizer(wx.VERTICAL)
-    for w, prop in ((head, 0), (title, 0), (gauge, 0), (elapsed, 0), (log, 1), (buttons, 0)):
+    for w, prop in ((top, 0), (gauge, 0), (elapsed, 0), (log, 1), (buttons, 0)):
         box.Add(w, prop, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 12)
     box.AddSpacer(12)
     panel.SetSizer(box)
@@ -242,6 +307,7 @@ def run_window(progress):
         if s["done"] and not seen["done"]:
             seen["done"] = True
             timer.Stop()
+            forge.stop(s["state"])
             head.SetForegroundColour(COLORS[s["state"]])
             head.SetToolTip(s["head"])
             head.Refresh()
@@ -250,12 +316,14 @@ def run_window(progress):
             frame.RequestUserAttention()
         if progress.question and not seen["form"]:
             seen["form"] = True
+            forge.stop("running")
             reply = version_form.ask_window(frame, progress.question)
             seen["form"] = False
             if reply["action"] == "cancel":
                 frame.Close(True)
             else:
                 progress.answer(reply)
+                forge.play()
 
     def on_close(evt):
         if not seen["done"] and evt.CanVeto():
@@ -267,12 +335,14 @@ def run_window(progress):
                 evt.Veto()
                 return
         timer.Stop()
+        forge.timer.Stop()
         frame.Destroy()
 
     frame.Bind(wx.EVT_TIMER, refresh, timer)
     frame.Bind(wx.EVT_CLOSE, on_close)
     close_btn.Bind(wx.EVT_BUTTON, lambda _e: frame.Close())
     open_btn.Bind(wx.EVT_BUTTON, lambda _e: open_folder(progress.out))
+    forge.play()
     refresh()
     timer.Start(200)
     frame.CentreOnScreen()
@@ -298,9 +368,12 @@ input[type=checkbox]{width:auto;margin:0 8px 0 0}
 input:not([type=checkbox]){width:100%;box-sizing:border-box;font:inherit;padding:8px;background:#111827;color:#fff;border:1px solid #64748B}
 button{font:inherit;padding:8px 14px;margin:18px 8px 0 0;cursor:pointer}
 #files{height:auto;max-height:22vh}
+header{display:flex;gap:16px;align-items:center;justify-content:space-between}
+header div{min-width:0}canvas{flex:none;width:132px;height:98px}
 .ok{color:#4ADE80}.warn{color:#FBBF24}.failed{color:#F87171}
 </style></head><body>
-<h1 id="head" role="status">Starting</h1><p id="title"></p>
+<header><div><h1 id="head" role="status">Starting</h1><p id="title"></p></div>
+<canvas id="forge" width="264" height="196" aria-hidden="true"></canvas></header>
 <progress id="bar" max="100" value="0" aria-label="Release progress"></progress>
 <form id="form" hidden>
 <p id="explain"></p>
@@ -316,10 +389,27 @@ button{font:inherit;padding:8px 14px;margin:18px 8px 0 0;cursor:pointer}
 <script>
 const $ = id => document.getElementById(id);
 let next = 0, misses = 0;
-function end(text, cls) { $("head").textContent = text; $("head").className = cls; document.title = "Ingot: " + text; }
+const FORGE = /*FORGE*/null;
+let still = "";  // "", or the name of the picture to hold
+function draw(shapes) {
+  const c = $("forge").getContext("2d");
+  c.setTransform(2, 0, 0, 2, 0, 0); c.clearRect(0, 0, 132, 98);
+  for (const [color, alpha, points] of shapes) {
+    c.globalAlpha = alpha; c.fillStyle = color; c.beginPath();
+    points.forEach(p => c.lineTo(p[0], p[1])); c.closePath(); c.fill();
+  }
+}
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+function animate(now) {
+  if (still || calm) draw(FORGE[still || "running"]);
+  else draw(FORGE.working[Math.floor(now / 1000 * FORGE.fps) % FORGE.working.length]);
+  if (!FORGE[still] || still === "running") requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+function end(text, cls) { still = cls; $("head").textContent = text; $("head").className = cls; document.title = "Ingot: " + text; }
 let asking = false;
 function ask(q) {
-  $("form").hidden = !q;
+  $("form").hidden = !q; still = q ? "running" : "";
   if (!q) { asking = false; return; }
   $("head").textContent = q.heading; document.title = "Ingot: " + q.heading;
   if (asking) return;
@@ -363,7 +453,9 @@ async function poll() {
 }
 poll();
 </script></body></html>
-"""
+""".replace("/*FORGE*/null", json.dumps(dict(
+    {state: forge_anim.still(state) for state in COLORS}, working=forge_anim.working(), fps=forge_anim.FPS),
+    separators=(",", ":")))
 
 
 def run_browser(progress, worker, open_url=webbrowser.open):
