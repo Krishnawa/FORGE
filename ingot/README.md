@@ -1,4 +1,8 @@
-# kicad_release.py: one command for a complete KiCad production release
+<img src="assets/logo.svg" alt="Ingot logo" width="96">
+
+# Ingot: one click for a complete KiCad production release
+
+Ingot is a [FORGE](../README.md) plugin. Use it from a button in the KiCad PCB Editor, or from the command line and CI with `kicad_release.py`. Run the commands below from this folder.
 
 The video's workflow (KiCad 8 + Board2PDF) has you click through plot dialogs, plugins and exports by hand. This tool does all of it with **one command**, using KiCad's own `kicad-cli`, and adds modern, easy-to-read Schematic, Assembly and Fabrication PDFs.
 
@@ -41,19 +45,20 @@ release/
 
 ## Use it as a KiCad plugin (KiCad 9, 10 and later)
 
-The plugin adds a **Production Release** button to the PCB Editor toolbar. When you press it, it saves the board, builds the full release with a live progress window, and then offers **Open release folder**.
+The plugin adds a **Ingot** button to the PCB Editor toolbar. When you press it, it saves the board, builds the full release with a live progress window, and then offers **Open release folder**.
 
 It uses KiCad's new **IPC API plugin system** (`plugin.json` + `kicad-python`). That is the system KiCad 9 introduced and KiCad 10+ keeps building on. The old SWIG `pcbnew` plugin API is being phased out, so the plugin does not depend on it. A small legacy SWIG plugin is still included for KiCad 7/8.
 
-**Install: pick one**
+**Install**
 
-1. **Plugin & Content Manager**: *Install from File…* → `dist/production-release-ipc-<ver>.zip` (KiCad 9/10+), or `dist/production-release-swig-<ver>.zip` (KiCad 7/8).
-2. **Installer script**: `python3 install_plugin.py`. It finds every KiCad version on the computer, installs the IPC plugin for 9/10/11+ and the legacy plugin for 7/8. Use `--remove` to uninstall.
+In the *Plugin and Content Manager*, choose *Install from File…* and pick `dist/ingot-ipc-<ver>.zip` (KiCad 9/10+) or `dist/ingot-swig-<ver>.zip` (KiCad 7/8).
+
+If you installed it earlier under its old name, *Production Release*, uninstall that first. KiCad treats Ingot as a separate plugin, so you would otherwise have two buttons.
 
 **First run (KiCad 9/10+)**
 
 * Turn on **Preferences → Plugins → Enable KiCad API**, then restart KiCad.
-* The first time the plugin loads, KiCad creates its Python environment and installs `requirements.txt` (kicad-python, reportlab, …). This takes about a minute and needs internet. On Linux it needs `python3-venv` (`setup.sh` installs it), and the progress window needs `python3-tk`.
+* The first time the plugin loads, KiCad creates its Python environment and installs `requirements.txt` (kicad-python, reportlab, …). This takes about a minute and needs internet. On Linux it needs `python3-venv` (`Linux/setup.sh` installs it), and the progress window needs `python3-tk`.
 * If the button doesn't show up, look for the plugin under *Tools → External Plugins*, and check the warning triangle in the status bar. *Preferences → PCB Editor → Plugins* (KiCad 10) lists the plugin and has its show-button toggle.
 
 The plugin runs the same `kicad_release.py` engine as the command line, so a release made from the button is identical to one from CI. kicad-cli flags are checked against `kicad-cli … --help` at run time, and any flag a newer or older KiCad doesn't support is dropped automatically.
@@ -62,8 +67,8 @@ The plugin runs the same `kicad_release.py` engine as the command line, so a rel
 
 | OS | Command |
 |---|---|
-| Ubuntu / Debian / Fedora / Arch / macOS | `bash setup.sh` |
-| Windows | `powershell -ExecutionPolicy Bypass -File setup.ps1` (this also creates `make_release.cmd`) |
+| Ubuntu / Debian / Fedora / Arch / macOS | `bash Linux/setup.sh` |
+| Windows | `powershell -ExecutionPolicy Bypass -File Windows\setup.ps1` (this also creates `make_release.cmd`) |
 
 The setup script installs KiCad 9 if it is missing, the Python packages (reportlab, pypdf, pypdfium2, svglib, numpy, pillow) and the **Interactive HTML BOM** plugin. If you skip setup, `kicad_release.py` installs any missing Python packages itself the first time it runs.
 
@@ -93,10 +98,27 @@ python3 kicad_release.py [project] [-o OUT] [-n NAME] [-c CONFIG] [--kicad-cli P
 * **Stackup.** The stackup table, copper weights, solder-mask/silkscreen colours, finish and board thickness come from *Board Setup → Physical Stackup*.
 * **DNP.** DNP parts are taken from the KiCad *Do not populate* attribute, or from a `DNP` field. They get a red cross on the assembly drawing and are left out of the JLCPCB BOM/CPL.
 * **Fab drawing extras.** Anything you draw on `Dwgs.User` / `Cmts.User` (for example extra dimensions or notes) is overlaid on the fabrication drawing.
-* **Notes and overrides.** Copy `kicad_release.example.json` next to your `.kicad_pro` as `kicad_release.json` to change the fab notes, assembly notes, company, revision and more.
+* **Notes and overrides.** Copy `Common Files/kicad_release.example.json` next to your `.kicad_pro` as `kicad_release.json` to change the fab notes, assembly notes, company, revision and more.
 * **CI.** `ci/kicad-release.yml` is a GitHub Actions workflow. It builds the full release on every `v*` tag in the official `kicad/kicad:9.0` container.
 
 ## Tips
 
 * Tag your releases in git (`git tag v1.0`). The folder name then includes `v1.0`, and the assembly/fab covers show it plus the recent git history.
 * Commit before releasing. A `-dirty` suffix in the folder name means that uncommitted changes went into this release.
+
+## Files in this folder
+
+| Path | What it is |
+|---|---|
+| `kicad_release.py` | The release engine. The command line, CI and both plugins run this file. |
+| `plugin/ipc/` | Plugin source for KiCad 9 and later |
+| `plugin/swig/` | Legacy plugin source for KiCad 7/8 |
+| `plugin/icons/` | Toolbar and package icons |
+| `build.py` | Builds both plugin packages into `dist/` |
+| `dist/` | The packages you install in KiCad |
+| `Linux/`, `Windows/` | Setup scripts (the Linux one also covers macOS) |
+| `Common Files/` | GitHub Actions template and example config |
+| `Example Output/` | A sample release |
+| `assets/` | Logo |
+
+After changing the engine or the plugin source, run `python3 build.py`. For a new version, first set the same version number in `kicad_release.py` and both `metadata.json` files; the build stops if they differ.

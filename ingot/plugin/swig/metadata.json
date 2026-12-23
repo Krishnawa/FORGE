@@ -1,0 +1,35 @@
+{
+  "$schema": "https://go.kicad.org/pcm/schemas/v2",
+  "name": "Ingot (KiCad 7/8)",
+  "description": "One click production release: fab, assembly and documentation outputs.",
+  "description_full": "Saves the board and builds a complete, versioned release folder named after the title, revision, date and git version: Gerbers + drill (+ zip), grouped/JLCPCB/interactive BOM, pick & place, netlist, IPC-2581/ODB++, STEP, 3D and photo-style renders, ERC/DRC reports, and modern Schematic, Assembly and Fabrication PDFs with cover pages, drill tables, stackup and fabrication notes.",
+  "identifier": "com.github.krishnawa.ingot-legacy",
+  "type": "plugin",
+  "author": {
+    "name": "Krishnawa",
+    "contact": {
+      "github": "https://github.com/Krishnawa"
+    }
+  },
+  "license": "MIT",
+  "resources": {
+    "Homepage": "https://github.com/Krishnawa/FORGE/tree/main/ingot",
+    "Issues": "https://github.com/Krishnawa/FORGE/issues"
+  },
+  "tags": [
+    "fabrication",
+    "assembly",
+    "bom",
+    "documentation",
+    "gerber"
+  ],
+  "versions": [
+    {
+      "version": "1.1.0",
+      "status": "stable",
+      "kicad_version": "7.0",
+      "kicad_version_max": "8.99",
+      "runtime": "swig"
+    }
+  ]
+}

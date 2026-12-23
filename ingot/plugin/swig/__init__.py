@@ -1,0 +1,66 @@
+"""
+Ingot: legacy action plugin for KiCad 7 and 8 (SWIG / pcbnew API).
+KiCad 9, 10 and later use the IPC plugin (plugin.json) instead.
+"""
+import os
+import subprocess
+import sys
+
+import pcbnew
+import wx
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+class IngotPlugin(pcbnew.ActionPlugin):
+    def defaults(self):
+        self.name = "Ingot"
+        self.category = "Fabrication"
+        self.description = "Build Gerbers, drill, BOM, PnP, STEP, renders and modern PDFs in one click"
+        self.show_toolbar_button = True
+        self.icon_file_name = os.path.join(HERE, "icon-24.png")
+        self.dark_icon_file_name = os.path.join(HERE, "icon-dark-24.png")
+
+    def Run(self):
+        board = pcbnew.GetBoard()
+        pcb = board.GetFileName()
+        if not pcb:
+            wx.MessageBox("Save the board first.", "Ingot")
+            return
+        try:
+            pcbnew.SaveBoard(pcb, board)
+        except Exception:
+            pass
+        exe = sys.executable
+        # On Windows/macOS sys.executable inside KiCad can be the KiCad binary itself.
+        if not os.path.basename(exe).lower().startswith("python"):
+            cand = os.path.join(os.path.dirname(exe), "python.exe" if os.name == "nt" else "python3")
+            exe = cand if os.path.isfile(cand) else "python3"
+        log = os.path.join(os.path.dirname(pcb), "release", "last_release.log")
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        dlg = wx.ProgressDialog("Ingot", "Building release for %s ..." % os.path.basename(pcb),
+                                parent=None, style=wx.PD_APP_MODAL | wx.PD_ELAPSED_TIME)
+        with open(log, "w", encoding="utf-8") as fh:
+            p = subprocess.Popen([exe, os.path.join(HERE, "kicad_release.py"), pcb],
+                                 stdout=fh, stderr=subprocess.STDOUT, cwd=os.path.dirname(pcb))
+            while p.poll() is None:
+                dlg.Pulse()
+                wx.MilliSleep(200)
+                wx.Yield()
+        dlg.Destroy()
+        text = open(log, encoding="utf-8", errors="replace").read()
+        tail = "\n".join(text.strip().splitlines()[-25:])
+        wx.MessageBox(tail, "Ingot " + ("finished" if p.returncode == 0 else "finished with errors"))
+        out = os.path.join(os.path.dirname(pcb), "release")
+        try:
+            if sys.platform.startswith("win"):
+                os.startfile(out)  # noqa
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", out])
+            else:
+                subprocess.Popen(["xdg-open", out])
+        except Exception:
+            pass
+
+
+IngotPlugin().register()

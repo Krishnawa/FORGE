@@ -1,6 +1,6 @@
 # setup.ps1 - install everything kicad_release.py needs (Windows).
 #   KiCad 9 (via winget), Python packages into KiCad's own Python, Interactive HTML BOM plugin.
-# Usage (PowerShell):  powershell -ExecutionPolicy Bypass -File setup.ps1
+# Usage (PowerShell):  powershell -ExecutionPolicy Bypass -File Windows\setup.ps1
 $ErrorActionPreference = "Stop"
 
 function Find-KiCadBin {
@@ -35,7 +35,7 @@ $launcher = Join-Path $here "make_release.cmd"
 @"
 @echo off
 REM Usage: make_release.cmd C:\path\to\project   (folder or .kicad_pro)
-"$py" "%~dp0kicad_release.py" %*
+"$py" "%~dp0..\kicad_release.py" %*
 "@ | Set-Content -Encoding ASCII $launcher
 
 Write-Host "== Done. Make a release with:" -ForegroundColor Green

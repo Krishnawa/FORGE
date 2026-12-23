@@ -1,0 +1,22 @@
+{
+    "$schema": "https://go.kicad.org/api/schemas/v1",
+    "identifier": "com.github.krishnawa.ingot",
+    "name": "Ingot",
+    "description": "One click: Gerbers, drill, BOM, PnP, netlist, STEP, renders and modern Schematic / Assembly / Fabrication PDFs",
+    "runtime": {
+        "type": "python",
+        "min_version": "3.9"
+    },
+    "actions": [
+        {
+            "identifier": "ingot-release",
+            "name": "Ingot",
+            "description": "Save the board and build the full production release folder",
+            "show-button": true,
+            "scopes": ["pcb"],
+            "entrypoint": "release_action.py",
+            "icons-light": ["icon-24.png", "icon-48.png"],
+            "icons-dark": ["icon-dark-24.png", "icon-dark-48.png"]
+        }
+    ]
+}
