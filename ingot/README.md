@@ -70,7 +70,7 @@ The plugin runs the same `kicad_release.py` engine as the command line, so a rel
 | Ubuntu / Debian / Fedora / Arch / macOS | `bash Linux/setup.sh` |
 | Windows | `powershell -ExecutionPolicy Bypass -File Windows\setup.ps1` (this also creates `make_release.cmd`) |
 
-The setup script installs KiCad 9 if it is missing, the Python packages (reportlab, pypdf, pypdfium2, svglib, numpy, pillow) and the **Interactive HTML BOM** plugin. If you skip setup, `kicad_release.py` installs any missing Python packages itself the first time it runs.
+The setup script installs KiCad 9 if it is missing, the Python packages (reportlab, pypdf, pypdfium2, svglib, numpy, pillow) and the **Interactive HTML BOM** plugin. If you skip setup, `kicad_release.py` installs any missing Python packages itself the first time it runs. It never installs Interactive HTML BOM: if that tool is missing, the step is skipped and the log shows the command to add it.
 
 Works with KiCad **7, 8, 9 and 10**. It turns on extra outputs when the KiCad version supports them:
 
