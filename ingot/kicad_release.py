@@ -44,7 +44,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-__version__ = "1.1.1"
+__version__ = "1.2.0"
 
 # --------------------------------------------------------------------------- #
 #  Dependency bootstrap                                                        #
@@ -100,6 +100,17 @@ def ensure_python_deps(auto=True):
 # --------------------------------------------------------------------------- #
 class Log:
     steps = []  # (name, status, detail)
+    total = 0  # number of @step functions; a release runs each of them once
+    index = 0  # step now running, 1-based
+    on_step = None  # optional callback(index, total, name), called when a step starts
+
+    @classmethod
+    def begin(cls, name):
+        cls.index += 1
+        # Flushed, so that progress is also visible in CI logs and through a pipe.
+        print("   [%2d/%d] %s ..." % (cls.index, cls.total, name), flush=True)
+        if cls.on_step:
+            cls.on_step(cls.index, cls.total, name)
 
     @staticmethod
     def head(msg):
@@ -130,7 +141,10 @@ class Log:
 def step(name):
     """Decorator: run a step, never let one failure stop the release."""
     def deco(fn):
+        Log.total += 1
+
         def run(*a, **kw):
+            Log.begin(name)
             try:
                 res = fn(*a, **kw)
                 if res is False:
@@ -2571,6 +2585,7 @@ def run_release(argv=None):
     args = build_parser().parse_args(argv)
     ensure_python_deps(auto=not args.no_auto_install)
     Log.steps = []
+    Log.index = 0
     t = time.time()
     rel = Release(args)
     rc = rel.run()

@@ -3,6 +3,7 @@ Ingot: legacy action plugin for KiCad 7 and 8 (SWIG / pcbnew API).
 KiCad 9, 10 and later use the IPC plugin (plugin.json) instead.
 """
 import os
+import re
 import subprocess
 import sys
 
@@ -10,6 +11,13 @@ import pcbnew
 import wx
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def current_step(log):
+    """(index, total, name) of the step now running, read from the engine's log."""
+    with open(log, encoding="utf-8", errors="replace") as fh:
+        steps = re.findall(r"^ *\[ *(\d+)/(\d+)\] (.+) \.\.\.$", fh.read(), re.M)
+    return (int(steps[-1][0]), int(steps[-1][1]), steps[-1][2]) if steps else None
 
 
 class IngotPlugin(pcbnew.ActionPlugin):
@@ -38,13 +46,18 @@ class IngotPlugin(pcbnew.ActionPlugin):
             exe = cand if os.path.isfile(cand) else "python3"
         log = os.path.join(os.path.dirname(pcb), "release", "last_release.log")
         os.makedirs(os.path.dirname(log), exist_ok=True)
-        dlg = wx.ProgressDialog("Ingot", "Building release for %s ..." % os.path.basename(pcb),
+        dlg = wx.ProgressDialog("Ingot", "Preparing the release for %s ..." % os.path.basename(pcb) + " " * 40,
+                                maximum=100,
                                 parent=None, style=wx.PD_APP_MODAL | wx.PD_ELAPSED_TIME)
         with open(log, "w", encoding="utf-8") as fh:
             p = subprocess.Popen([exe, os.path.join(HERE, "kicad_release.py"), pcb],
                                  stdout=fh, stderr=subprocess.STDOUT, cwd=os.path.dirname(pcb))
             while p.poll() is None:
-                dlg.Pulse()
+                step = current_step(log)
+                if step:
+                    dlg.Update(100 * (step[0] - 1) // step[1], "Step %d of %d: %s" % step)
+                else:
+                    dlg.Pulse()
                 wx.MilliSleep(200)
                 wx.Yield()
         dlg.Destroy()

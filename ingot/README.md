@@ -45,7 +45,7 @@ release/
 
 ## Use it as a KiCad plugin (KiCad 9, 10 and later)
 
-The plugin adds a **Ingot** button to the PCB Editor toolbar. When you press it, it saves the board, builds the full release with a live progress window, and then offers **Open release folder**.
+The plugin adds a **Ingot** button to the PCB Editor toolbar. When you press it, it saves the board, builds the full release and then offers **Open release folder**. While it works, a window shows the current step, a progress bar, the elapsed time and the log. The window uses wxPython, which normally comes with KiCad; without it, the same progress opens as a page in your web browser.
 
 It uses KiCad's new **IPC API plugin system** (`plugin.json` + `kicad-python`). That is the system KiCad 9 introduced and KiCad 10+ keeps building on. The old SWIG `pcbnew` plugin API is being phased out, so the plugin does not depend on it. A small legacy SWIG plugin is still included for KiCad 7/8.
 
@@ -58,7 +58,7 @@ If you installed it earlier under its old name, *Production Release*, uninstall 
 **First run (KiCad 9/10+)**
 
 * Turn on **Preferences → Plugins → Enable KiCad API**, then restart KiCad.
-* The first time the plugin loads, KiCad creates its Python environment and installs `requirements.txt` (kicad-python, reportlab, …). This takes about a minute and needs internet. On Linux it needs `python3-venv` (`Linux/setup.sh` installs it), and the progress window needs `python3-tk`.
+* The first time the plugin loads, KiCad creates its Python environment and installs `requirements.txt` (kicad-python, reportlab, …). This takes about a minute and needs internet. On Linux it needs `python3-venv` (`Linux/setup.sh` installs it).
 * If the button doesn't show up, look for the plugin under *Tools → External Plugins*, and check the warning triangle in the status bar. *Preferences → PCB Editor → Plugins* (KiCad 10) lists the plugin and has its show-button toggle.
 
 The plugin runs the same `kicad_release.py` engine as the command line, so a release made from the button is identical to one from CI. kicad-cli flags are checked against `kicad-cli … --help` at run time, and any flag a newer or older KiCad doesn't support is dropped automatically.

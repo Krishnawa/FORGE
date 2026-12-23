@@ -1,0 +1,346 @@
+"""
+Progress display for Ingot.
+
+show() runs a job in a background thread and shows how far it is, using the
+first of these that works on this computer:
+
+1. a window (wxPython, which normally comes with KiCad)
+2. a page in the web browser (standard library only, served on 127.0.0.1)
+"""
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def open_folder(path):
+    try:
+        if sys.platform.startswith("win"):
+            os.startfile(path)  # noqa
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", path])
+        else:
+            subprocess.Popen(["xdg-open", path])
+    except Exception:
+        pass
+
+
+def clock(seconds):
+    return "%d:%02d" % divmod(int(seconds), 60)
+
+
+class Progress:
+    """State of one release. The job writes it, the display polls it."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.t0 = time.time()
+        self.t1 = None
+        self.title = ""
+        self.step = "Starting"
+        self.index = 0      # step now running, 1-based; 0 while preparing
+        self.total = 0
+        self.log = []
+        self.state = "running"  # running, ok, warn, failed
+        self.message = ""
+        self.out = ""
+        self.rc = 1
+
+    # -- called by the job
+    def prepare(self, text):
+        with self.lock:
+            self.step = text
+
+    def on_step(self, index, total, name):
+        with self.lock:
+            self.index, self.total, self.step = index, total, name
+
+    def write(self, s):
+        with self.lock:
+            self.log.append(s)
+
+    def finish(self, state, message, out="", rc=1):
+        with self.lock:
+            self.state, self.message, self.out, self.rc = state, message, out, rc
+            self.t1 = time.time()
+
+    # -- called by the display
+    def snapshot(self, log_from=0):
+        with self.lock:
+            done = self.state != "running"
+            head, percent = self.step, 0
+            if self.index:
+                head = "Step %d of %d: %s" % (self.index, self.total, self.step)
+                percent = 100 * (self.index - 1) // self.total
+            if done:
+                head = self.message
+                if self.state != "failed":  # a failed release stays where it stopped
+                    percent = 100
+            return {"title": self.title, "head": head, "percent": percent, "state": self.state,
+                    "done": done, "elapsed": clock((self.t1 or time.time()) - self.t0),
+                    "out": self.out, "log": "".join(self.log[log_from:]), "log_next": len(self.log)}
+
+
+class Tee:
+    """Copies what the job prints into the progress log."""
+
+    def __init__(self, progress, orig):
+        self.progress, self.orig = progress, orig
+
+    def write(self, s):
+        if s:
+            self.progress.write(s)
+        try:
+            self.orig.write(s)
+        except Exception:
+            pass
+
+    def flush(self):
+        try:
+            self.orig.flush()
+        except Exception:
+            pass
+
+    def isatty(self):
+        return False
+
+
+def start(job, progress):
+    """Run job(progress) in the background. Whatever happens, progress ends up finished."""
+    def work():
+        so, se = sys.stdout, sys.stderr
+        sys.stdout, sys.stderr = Tee(progress, so), Tee(progress, se)
+        try:
+            job(progress)
+        except SystemExit as e:
+            print(e.code)
+            progress.finish("failed", "Release failed: %s" % e.code)
+        except Exception as e:
+            traceback.print_exc()
+            progress.finish("failed", "Release failed: %s" % (e or type(e).__name__))
+        finally:
+            sys.stdout, sys.stderr = so, se
+            if progress.state == "running":
+                progress.finish("failed", "Release stopped before it finished")
+
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    return t
+
+
+# --------------------------------------------------------------------------- #
+#  Window                                                                      #
+# --------------------------------------------------------------------------- #
+COLORS = {"running": "#A5B4FC", "ok": "#4ADE80", "warn": "#FBBF24", "failed": "#F87171"}
+
+
+def window_available():
+    try:
+        import wx
+        return bool(wx.App.IsDisplayAvailable())
+    except Exception:
+        return False
+
+
+def run_window(progress):
+    import wx
+
+    app = wx.App(False)
+    frame = wx.Frame(None, title="Ingot", size=(760, 500))
+    panel = wx.Panel(frame)
+    panel.SetBackgroundColour("#0F172A")
+    try:
+        frame.SetIcon(wx.Icon(os.path.join(HERE, "icon-48.png")))
+    except Exception:
+        pass
+
+    def label(text, color, grow=0, bold=False):
+        w = wx.StaticText(panel, label=text, style=wx.ST_ELLIPSIZE_END | wx.ST_NO_AUTORESIZE)
+        w.SetForegroundColour(color)
+        f = w.GetFont()
+        f.SetPointSize(f.GetPointSize() + grow)
+        if bold:
+            f.SetWeight(wx.FONTWEIGHT_BOLD)
+        w.SetFont(f)
+        return w
+
+    head = label("Starting", "#FFFFFF", 4, True)
+    title = label(" ", "#A5B4FC")
+    gauge = wx.Gauge(panel, range=100)
+    elapsed = label("Elapsed 0:00", "#CBD5E1")
+    log = wx.TextCtrl(panel, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2 | wx.BORDER_NONE)
+    log.SetBackgroundColour("#111827")
+    log.SetForegroundColour("#E5E7EB")
+    log.SetFont(wx.Font(wx.FontInfo(9).Family(wx.FONTFAMILY_TELETYPE)))
+    open_btn = wx.Button(panel, label="Open release folder")
+    open_btn.Disable()
+    close_btn = wx.Button(panel, label="Cancel")
+
+    buttons = wx.BoxSizer(wx.HORIZONTAL)
+    buttons.Add(open_btn)
+    buttons.AddStretchSpacer()
+    buttons.Add(close_btn)
+    box = wx.BoxSizer(wx.VERTICAL)
+    for w, prop in ((head, 0), (title, 0), (gauge, 0), (elapsed, 0), (log, 1), (buttons, 0)):
+        box.Add(w, prop, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 12)
+    box.AddSpacer(12)
+    panel.SetSizer(box)
+
+    timer = wx.Timer(frame)
+    seen = {"log": 0, "done": False}
+
+    def refresh(_evt=None):
+        s = progress.snapshot(seen["log"])
+        seen["log"] = s["log_next"]
+        if s["log"]:
+            log.AppendText(s["log"])
+        for w, text in ((head, s["head"]), (title, s["title"] or " "), (elapsed, "Elapsed " + s["elapsed"])):
+            if w.GetLabelText() != text:
+                w.SetLabelText(text)
+        if gauge.GetValue() != s["percent"]:
+            gauge.SetValue(s["percent"])
+        if s["done"] and not seen["done"]:
+            seen["done"] = True
+            timer.Stop()
+            head.SetForegroundColour(COLORS[s["state"]])
+            head.SetToolTip(s["head"])
+            head.Refresh()
+            close_btn.SetLabel("Close")
+            open_btn.Enable(bool(s["out"]))
+            frame.RequestUserAttention()
+
+    def on_close(evt):
+        if not seen["done"] and evt.CanVeto():
+            ask = wx.MessageDialog(frame, "The release is still being built. Stop it?", "Ingot",
+                                   wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION)
+            answer = ask.ShowModal()
+            ask.Destroy()
+            if answer != wx.ID_YES and not seen["done"]:
+                evt.Veto()
+                return
+        timer.Stop()
+        frame.Destroy()
+
+    frame.Bind(wx.EVT_TIMER, refresh, timer)
+    frame.Bind(wx.EVT_CLOSE, on_close)
+    close_btn.Bind(wx.EVT_BUTTON, lambda _e: frame.Close())
+    open_btn.Bind(wx.EVT_BUTTON, lambda _e: open_folder(progress.out))
+    refresh()
+    timer.Start(200)
+    frame.CentreOnScreen()
+    frame.Show()
+    frame.Raise()
+    app.MainLoop()
+
+
+# --------------------------------------------------------------------------- #
+#  Browser page                                                                #
+# --------------------------------------------------------------------------- #
+PAGE = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Ingot</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{background:#0F172A;color:#E5E7EB;font:15px system-ui,sans-serif;margin:0 auto;max-width:860px;padding:28px 20px}
+h1{font-size:22px;margin:0 0 6px;color:#fff;overflow-wrap:anywhere}
+p{margin:6px 0;color:#CBD5E1;overflow-wrap:anywhere}
+progress{width:100%;height:14px;margin:12px 0 4px;accent-color:#818CF8}
+pre{background:#111827;padding:14px;height:52vh;overflow:auto;white-space:pre-wrap;font-size:13px}
+.ok{color:#4ADE80}.warn{color:#FBBF24}.failed{color:#F87171}
+</style></head><body>
+<h1 id="head" role="status">Starting</h1><p id="title"></p>
+<progress id="bar" max="100" value="0" aria-label="Release progress"></progress>
+<p>Elapsed <span id="elapsed">0:00</span></p><p id="out"></p><pre id="log"></pre>
+<script>
+const $ = id => document.getElementById(id);
+let next = 0, misses = 0;
+function end(text, cls) { $("head").textContent = text; $("head").className = cls; document.title = "Ingot: " + text; }
+async function poll() {
+  try {
+    const s = await (await fetch("state?from=" + next)).json();
+    misses = 0; next = s.log_next;
+    $("title").textContent = s.title; $("bar").value = s.percent; $("elapsed").textContent = s.elapsed;
+    if (s.log) { $("log").textContent += s.log; $("log").scrollTop = $("log").scrollHeight; }
+    if (s.done) { end(s.head, s.state); if (s.out) $("out").textContent = "Release folder: " + s.out; return; }
+    $("head").textContent = s.head; document.title = s.percent + "% Ingot";
+  } catch (e) {
+    if (++misses > 5) { end("Ingot stopped before the release finished", "failed"); return; }
+  }
+  setTimeout(poll, 500);
+}
+poll();
+</script></body></html>
+"""
+
+
+def run_browser(progress, worker, open_url=webbrowser.open):
+    """Show the page until the job ends. Returns False if no browser could be opened."""
+    final_seen = threading.Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            path, _, query = self.path.partition("?")
+            final = False
+            # Only answer to our own address, so that other web pages can't read the log.
+            if self.headers.get("Host") != "127.0.0.1:%d" % self.server.server_port:
+                code, kind, body = 403, "text/plain", b""
+            elif path == "/":
+                code, kind, body = 200, "text/html; charset=utf-8", PAGE.encode("utf-8")
+            elif path == "/state":
+                n = query.rpartition("=")[2]
+                snap = progress.snapshot(int(n) if n.isdigit() else 0)
+                final = snap["done"]
+                code, kind, body = 200, "application/json", json.dumps(snap).encode("utf-8")
+            else:
+                code, kind, body = 404, "text/plain", b""
+            self.send_response(code)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            if final:
+                final_seen.set()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        if not open_url("http://127.0.0.1:%d/" % server.server_port):
+            return False
+        worker.join()
+        final_seen.wait(10)  # let the page show the result before the server goes away
+        return True
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+# --------------------------------------------------------------------------- #
+def show(job):
+    """Run job(progress) with the best display available. Returns (progress, "window", "browser" or "")."""
+    progress = Progress()
+    worker = start(job, progress)
+    if os.environ.get("KICAD_RELEASE_NO_GUI") != "1":
+        if window_available():
+            try:
+                run_window(progress)
+                return progress, "window"
+            except Exception as e:
+                print("[Ingot] progress window unavailable (%s), using the browser" % e, flush=True)
+        try:
+            if run_browser(progress, worker):
+                return progress, "browser"
+        except Exception as e:
+            print("[Ingot] progress page unavailable (%s)" % e, flush=True)
+    worker.join()
+    return progress, ""
