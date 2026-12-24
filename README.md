@@ -25,9 +25,11 @@ To install Ingot, follow [its README](ingot/README.md#use-it-as-a-kicad-plugin-k
 ```
 FORGE/
 ├── README.md              this page
+├── LICENSE                MIT License
 ├── assets/                the banner on this page
 └── ingot/                 one folder per plugin
     ├── README.md          how to install and use the plugin
+    ├── LICENSE            MIT License
     ├── kicad_release.py   the engine, also usable from the command line and CI
     ├── plugin/            the KiCad plugin source and icons
     ├── build.py           builds the installable packages
@@ -40,4 +42,8 @@ FORGE/
 
 ## Adding another plugin
 
-Create a new folder at the root, named after the plugin in lowercase. Keep everything the plugin needs inside it, including its own README, then add a row to the table above. Plugins don't share files, so each one can be changed and released without affecting the others.
+Create a new folder at the root, named after the plugin in lowercase. Keep everything the plugin needs inside it, including its own README and LICENSE, then add a row to the table above. Plugins don't share files, so each one can be changed and released without affecting the others.
+
+## License
+
+Everything in FORGE is released under the [MIT License](LICENSE).
