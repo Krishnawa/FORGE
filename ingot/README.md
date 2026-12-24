@@ -2,6 +2,8 @@
 
 # Ingot: one click for a complete KiCad production release
 
+**License:** [MIT](LICENSE)
+
 Ingot is a [FORGE](../README.md) plugin. Use it from a button in the KiCad PCB Editor, or from the command line and CI with `kicad_release.py`. Run the commands below from this folder.
 
 The video's workflow (KiCad 8 + Board2PDF) has you click through plot dialogs, plugins and exports by hand. This tool does all of it with **one command**, using KiCad's own `kicad-cli`, and adds modern, easy-to-read Schematic, Assembly and Fabrication PDFs.
@@ -141,5 +143,10 @@ python3 kicad_release.py [project] [-o OUT] [-n NAME] [-c CONFIG] [--kicad-cli P
 | `Common Files/` | GitHub Actions template and example config |
 | `Example Output/` | A sample release |
 | `assets/` | Logo |
+| `LICENSE` | MIT License |
 
 After changing the engine or the plugin source, run `python3 build.py`. For a new version, first set the same version number in `kicad_release.py` and both `metadata.json` files; the build stops if they differ.
+
+## License
+
+Ingot is released under the [MIT License](LICENSE).
